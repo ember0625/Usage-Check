@@ -5,7 +5,7 @@
 // 읽기 전용 조회만 하지만, 위반으로 보면 Antigravity 이용이 정지될 수 있어요. (Google 계정 전체는 아님)
 import { tokenStore } from "./tokens.js";
 import { AuthExpiredError, getJson, pkce, putJson, randomToken, readError, request } from "./util.js";
-import { TOKEN_URL, isConfigured, normalize, oauthClient, parsePasted, tokensFromResponse } from "./antigravity-protocol.js";
+import { TOKEN_URL, availableModelWindows, oauthClient, parsePasted, quotaWindows, summaryWindows, tokensFromResponse } from "./antigravity-protocol.js";
 
 export { isConfigured, normalize, parsePasted, refreshTokens } from "./antigravity-protocol.js";
 
@@ -19,6 +19,8 @@ const SCOPES = [
 ];
 const LOAD_URL = "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist";
 const SUMMARY_URL = "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary";
+const QUOTA_URL = "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota";
+const MODELS_URL = "https://cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels";
 // 사용량 엔드포인트는 Antigravity Hub 형식의 User-Agent에만 전체 한도를 알려줘요.
 const USER_AGENT = "antigravity/hub/2.9.1 darwin/arm64";
 const METADATA = { ideType: "ANTIGRAVITY", platform: "PLATFORM_UNSPECIFIED", pluginType: "GEMINI" };
@@ -109,11 +111,26 @@ export async function fetchUsage(env) {
     throw new Error("이 Google 계정이 이 로그인 방식을 받아주지 않아요 (GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT)");
   }
 
-  const summary = await post(SUMMARY_URL, tokens.access_token, project ? { project } : {});
-  if (summary.status === 401) throw new AuthExpiredError(`사용량 조회 거부: ${await readError(summary)}`);
-  if (!summary.ok) throw new Error(`사용량 조회 실패: ${await readError(summary)}`);
-  const raw = await summary.json();
-  return { ...normalize(raw), plan: planOf(account) };
+  // 사용량 요약 → 모델별 한도 → 사용 가능한 모델 순서로 물어봐요. 계정·요금제마다 숫자를 주는 곳이 달라요.
+  const body = project ? { project } : {};
+  const raw = { account: { project_found: !!project, plan: planOf(account) ?? null,
+    ineligible: (account.ineligibleTiers || []).map((t) => t?.reasonCode).filter(Boolean) } };
+  const ask = async (name, url) => {
+    const r = await post(url, tokens.access_token, body);
+    if (r.status === 401) throw new AuthExpiredError(`사용량 조회 거부: ${await readError(r)}`);
+    raw[name] = r.ok ? await r.json().catch(() => "(JSON 아님)") : (await readError(r)).slice(0, 300);
+    return r.ok ? raw[name] : null;
+  };
+  let windows = summaryWindows(await ask("summary", SUMMARY_URL));
+  if (!windows.length) windows = quotaWindows(await ask("quota", QUOTA_URL));
+  if (!windows.length) windows = availableModelWindows(await ask("models", MODELS_URL));
+  if (!windows.length) {
+    const err = new Error("사용량 조회 실패: 응답에 한도 숫자가 없어요. 카드의 '원본 응답'을 열어 보여주세요.");
+    // 원인을 찾을 수 있게 받은 응답을 남겨요. (토큰·이메일은 들어 있지 않아요)
+    err.raw = raw;
+    throw err;
+  }
+  return { windows, raw, plan: planOf(account) };
 }
 
 function projectOf(account) {

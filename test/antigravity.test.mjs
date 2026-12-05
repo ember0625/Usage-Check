@@ -2,7 +2,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { normalize, oauthClient, parsePasted } from "../src/antigravity-protocol.js";
+import { availableModelWindows, normalize, oauthClient, parsePasted, quotaWindows } from "../src/antigravity-protocol.js";
 
 // 가짜 Google 서버로 로그인(코드 붙여넣기) → 토큰 교환 → 사용량 조회까지 확인해요.
 let mf, kv, store, google = {};
@@ -153,4 +153,38 @@ test("without the Cloudflare secrets the card asks for setup and offers no login
   } finally {
     await bare.dispose();
   }
+});
+
+test("model-level quotas are grouped per family, and an all-100% model list is not trusted", () => {
+  const soon = new Date(Date.now() + 2 * 3600e3).toISOString();
+  const later = new Date(Date.now() + 5 * 86400e3).toISOString();
+  const q = quotaWindows({ buckets: [
+    { modelId: "gemini-3-pro", remainingFraction: 0.4, resetTime: soon },
+    { modelId: "gemini-3-flash", remainingFraction: 0.9, resetTime: soon },
+    { modelId: "claude-sonnet-4-5", remainingFraction: 0.7, resetTime: later },
+    { modelId: "gemini-2.5-flash-image", remainingFraction: 0, resetTime: soon },
+  ] });
+  assert.deepEqual(q.map((w) => [w.label, w.used_percent]), [["Gemini 5시간", 60], ["Claude·GPT 주간", 30]]);
+  assert.deepEqual(availableModelWindows({ models: { "gemini-3-pro": { quotaInfo: { remainingFraction: 1 } }, "claude-opus": { quotaInfo: { remainingFraction: 1 } } } }), []);
+  assert.equal(availableModelWindows({ models: { "gemini-3-pro": { quotaInfo: { remainingFraction: 0.25, resetTime: soon } } } })[0].used_percent, 75);
+});
+
+test("when the summary has no numbers the other quota endpoints are used, and unreadable replies are kept for diagnosis", async () => {
+  await store.write("antigravity", { access_token: "at2", refresh_token: "rt2", expires_at: Math.floor(Date.now() / 1000) + 7200 });
+  google["cloudcode-pa.googleapis.com/v1internal:loadCodeAssist"] = () => Response.json({ cloudaicompanionProject: { id: "proj-2" }, currentTier: { name: "Google AI Pro" } });
+  google["daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary"] = () => Response.json({ response: { groups: [{ displayName: "Gemini Models", buckets: [{ bucketId: "gemini-weekly", description: "Refreshes later." }] }] } });
+  google["cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota"] = () => Response.json({ buckets: [{ modelId: "gemini-3-pro", remainingFraction: 0.8, resetTime: new Date(Date.now() + 3600e3).toISOString() }] });
+  let a = await usage();
+  assert.equal(a.usage.ok, true);
+  assert.deepEqual(a.usage.windows.map((w) => [w.label, w.used_percent]), [["Gemini 5시간", 20]]);
+
+  google["cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota"] = () => new Response("forbidden", { status: 403 });
+  google["cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels"] = () => Response.json({ models: { "gemini-3-pro": { quotaInfo: { remainingFraction: 1 } } } });
+  a = await usage();
+  assert.equal(a.usage.ok, false);
+  assert.match(a.usage.error, /원본 응답/);
+  assert.equal(a.usage.raw.account.project_found, true);
+  assert.ok(a.usage.raw.summary.response, "the unreadable summary is kept");
+  assert.match(a.usage.raw.quota, /403/);
+  assert.ok(!JSON.stringify(a.usage.raw).includes("at2"), "no token in the kept reply");
 });
