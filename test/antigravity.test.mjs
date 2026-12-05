@@ -2,7 +2,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { availableModelWindows, normalize, oauthClient, parsePasted, quotaWindows } from "../src/antigravity-protocol.js";
+import { availableModelWindows, modelResetTimes, normalize, oauthClient, parsePasted, quotaWindows } from "../src/antigravity-protocol.js";
 
 // 가짜 Google 서버로 로그인(코드 붙여넣기) → 토큰 교환 → 사용량 조회까지 확인해요.
 let mf, kv, store, google = {};
@@ -195,32 +195,71 @@ const claudeOnly = { groups: [{ displayName: "Claude and GPT models", buckets: [
   { bucketId: "3p-5h", displayName: "Five Hour Limit Remaining", window: "5h", remainingFraction: 0.75 },
 ] }] };
 
-test("a missing Gemini group is asked again with a newer Hub identity, then filled from model quotas", async () => {
+const summaryCalls = () => seen.filter((c) => c.path.endsWith("retrieveUserQuotaSummary"));
+
+test("summary routes are tried until Gemini appears, and the working route is remembered", async () => {
   await store.write("antigravity", { access_token: "at3", refresh_token: "rt3", expires_at: Math.floor(Date.now() / 1000) + 7200 });
+  await store.setState("antigravity:route", null);
+  await store.setState("antigravity:hub", null);
   google["cloudcode-pa.googleapis.com/v1internal:loadCodeAssist"] = () => Response.json({ cloudaicompanionProject: "proj-3", paidTier: { name: "Google AI Pro" } });
-  google["daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary"] = (_body, req) =>
-    Response.json(/2\.24\.0/.test(req.headers.get("User-Agent")) ? summary(0.5, 0.9, 0.75, 1) : claudeOnly);
+  // 공식 Hub 업데이트 정보: 확인된 버전(2.37.0)보다 새 버전
+  google["antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest/latest-arm64-mac.yml"] = () => new Response("version: 2.40.1\nfiles: []\n");
+  // daily는 Claude·GPT만, prod는 새 버전(2.40.1)으로 물을 때만 Gemini까지 줘요.
+  google["daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary"] = () => Response.json(claudeOnly);
+  google["cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary"] = (_b, req) =>
+    Response.json(/hub\/2\.40\.1 /.test(req.headers.get("User-Agent")) ? summary(0.5, 0.9, 0.75, 1) : claudeOnly);
+  google["daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels"] = () => Response.json({ models: {} });
+  seen.length = 0;
   let a = await usage();
   assert.deepEqual(a.usage.windows.map((w) => [w.label, w.used_percent]), [
     ["Gemini 5시간", 50], ["Gemini 주간", 10], ["Claude·GPT 5시간", 25], ["Claude·GPT 주간", 0],
-  ], "the newer Hub identity returns the Gemini group");
+  ]);
+  const uas = summaryCalls().map((c) => `${c.host} ${c.ua.match(/hub\/([\d.]+)/)[1]}`);
+  assert.deepEqual(uas, ["daily-cloudcode-pa.googleapis.com 2.37.0", "cloudcode-pa.googleapis.com 2.37.0", "daily-cloudcode-pa.googleapis.com 2.40.1", "cloudcode-pa.googleapis.com 2.40.1"]);
+  assert.match(summaryCalls()[0].ua, /cl=1033035865/, "the known version carries its build number");
+  assert.equal(a.usage.raw.tries.length, 4);
 
-  // 최신 Hub 형식으로도 Gemini가 없으면 모델별 한도에서 Gemini만 가져와 합쳐요.
-  google["daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary"] = () => Response.json(claudeOnly);
-  google["cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota"] = () => Response.json({ buckets: [
-    { modelId: "gemini-3-pro", remainingFraction: 0.6, resetTime: new Date(Date.now() + 3600e3).toISOString() },
-    { modelId: "claude-opus", remainingFraction: 0.1, resetTime: new Date(Date.now() + 3600e3).toISOString() },
-  ] });
+  // 다음 조회는 기억한 조합으로 한 번만 물어봐요.
+  seen.length = 0;
   a = await usage();
+  assert.equal(summaryCalls().length, 1);
+  assert.equal(summaryCalls()[0].host, "cloudcode-pa.googleapis.com");
+  assert.equal(a.usage.windows.length, 4);
+  assert.equal(seen.filter((c) => c.path.endsWith("latest-arm64-mac.yml")).length, 0, "the version is checked at most every 6 hours");
+});
+
+test("when no route gives Gemini, it comes from model quotas, and reset times are filled", async () => {
+  await store.setState("antigravity:route", null);
+  google["cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary"] = () => Response.json(claudeOnly);
+  const soon = new Date(Date.now() + 2 * 3600e3).toISOString();
+  google["cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota"] = () => Response.json({ buckets: [
+    { modelId: "gemini-3-pro", remainingFraction: 0.6, resetTime: soon },
+  ] });
+  google["daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels"] = () => Response.json({ models: {
+    "claude-sonnet-5": { quotaInfo: { remainingFraction: 1, resetTime: soon } },
+    "gemini-3-pro": { quotaInfo: { remainingFraction: 0.6, resetTime: soon } },
+  } });
+  const a = await usage();
   assert.deepEqual(a.usage.windows.map((w) => [w.label, w.used_percent]), [
     ["Gemini 5시간", 40], ["Claude·GPT 5시간", 25], ["Claude·GPT 주간", 0],
   ], "Claude·GPT stays from the summary, only Gemini comes from model quotas");
+  const claude5h = a.usage.windows.find((w) => w.label === "Claude·GPT 5시간");
+  assert.equal(claude5h.resets_at, Math.floor(Date.parse(soon) / 1000), "five-hour reset time comes from the model list");
+  assert.equal(a.usage.windows.find((w) => w.label === "Claude·GPT 주간").resets_at, null, "weekly reset stays unknown");
 
   // 어디에도 Gemini가 없으면 Claude·GPT만 보여줘요.
   google["cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota"] = () => Response.json({ buckets: [] });
-  google["cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels"] = () => Response.json({ models: {} });
-  a = await usage();
-  assert.equal(a.usage.ok, true);
-  assert.deepEqual(a.usage.windows.map((w) => w.label), ["Claude·GPT 5시간", "Claude·GPT 주간"]);
-  assert.ok("summary_new_hub" in a.usage.raw);
+  google["daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels"] = () => Response.json({ models: {} });
+  const b = await usage();
+  assert.equal(b.usage.ok, true);
+  assert.deepEqual(b.usage.windows.map((w) => w.label), ["Claude·GPT 5시간", "Claude·GPT 주간"]);
+});
+
+test("a model with quota info but no fraction is used up, and a 1970 reset means not started", () => {
+  const soon = new Date(Date.now() + 3600e3).toISOString();
+  const w = availableModelWindows({ models: { "gemini-3-pro": { quotaInfo: { resetTime: soon } }, "claude-opus": { quotaInfo: { remainingFraction: 1 } } } });
+  assert.deepEqual(w.map((x) => [x.label, x.used_percent]), [["Gemini 5시간", 100], ["Claude·GPT 5시간", 0]]);
+  const s1970 = normalize({ groups: [{ displayName: "Gemini Models", buckets: [{ bucketId: "gemini-5h", remainingFraction: 1, resetTime: "1970-01-01T00:00:00Z" }] }] });
+  assert.equal(s1970.windows[0].resets_at, null);
+  assert.deepEqual(modelResetTimes({ models: { "gemini-3-pro": { quotaInfo: { remainingFraction: 1, resetTime: soon } } } }), { Gemini: Math.floor(Date.parse(soon) / 1000) });
 });
