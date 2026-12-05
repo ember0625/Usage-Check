@@ -5,7 +5,7 @@
 // 읽기 전용 조회만 하지만, 위반으로 보면 Antigravity 이용이 정지될 수 있어요. (Google 계정 전체는 아님)
 import { tokenStore } from "./tokens.js";
 import { AuthExpiredError, getJson, pkce, putJson, randomToken, readError, request } from "./util.js";
-import { TOKEN_URL, availableModelWindows, oauthClient, parsePasted, quotaWindows, summaryWindows, tokensFromResponse } from "./antigravity-protocol.js";
+import { TOKEN_URL, availableModelWindows, oauthClient, parsePasted, quotaWindows, sortWindows, summaryWindows, tokensFromResponse } from "./antigravity-protocol.js";
 
 export { isConfigured, normalize, parsePasted, refreshTokens } from "./antigravity-protocol.js";
 
@@ -23,6 +23,8 @@ const QUOTA_URL = "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQu
 const MODELS_URL = "https://cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels";
 // 사용량 엔드포인트는 Antigravity Hub 형식의 User-Agent에만 전체 한도를 알려줘요.
 const USER_AGENT = "antigravity/hub/2.9.1 darwin/arm64";
+// Hub 버전에 따라 Gemini 그룹을 빼고 보내는 경우가 있어서, Gemini가 없으면 최신 Hub 형식으로 한 번 더 물어봐요.
+const NEW_USER_AGENT = "antigravity/hub/2.24.0 (aidev_client; os_type=darwin; arch=arm64; cl=1000335682)";
 const METADATA = { ideType: "ANTIGRAVITY", platform: "PLATFORM_UNSPECIFIED", pluginType: "GEMINI" };
 const PENDING_KEY = "antigravity:pending";
 
@@ -78,13 +80,13 @@ export async function disconnect(env) {
   await tokenStore(env).remove("antigravity");
 }
 
-function post(url, accessToken, body) {
+function post(url, accessToken, body, userAgent = USER_AGENT) {
   return request(url, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${accessToken}`,
       "Content-Type": "application/json",
-      "User-Agent": USER_AGENT,
+      "User-Agent": userAgent,
       Accept: "application/json",
     },
     body: JSON.stringify(body),
@@ -115,15 +117,26 @@ export async function fetchUsage(env) {
   const body = project ? { project } : {};
   const raw = { account: { project_found: !!project, plan: planOf(account) ?? null,
     ineligible: (account.ineligibleTiers || []).map((t) => t?.reasonCode).filter(Boolean) } };
-  const ask = async (name, url) => {
-    const r = await post(url, tokens.access_token, body);
+  const ask = async (name, url, userAgent) => {
+    const r = await post(url, tokens.access_token, body, userAgent);
     if (r.status === 401) throw new AuthExpiredError(`사용량 조회 거부: ${await readError(r)}`);
     raw[name] = r.ok ? await r.json().catch(() => "(JSON 아님)") : (await readError(r)).slice(0, 300);
     return r.ok ? raw[name] : null;
   };
+  const hasGemini = (list) => list.some((w) => w.label.startsWith("Gemini "));
   let windows = summaryWindows(await ask("summary", SUMMARY_URL));
-  if (!windows.length) windows = quotaWindows(await ask("quota", QUOTA_URL));
-  if (!windows.length) windows = availableModelWindows(await ask("models", MODELS_URL));
+  // Gemini 그룹이 빠져 있으면: 최신 Hub 형식으로 요약을 다시 → 모델별 한도 → 사용 가능한 모델 순서로 Gemini만 채워요.
+  if (!hasGemini(windows)) {
+    const retry = summaryWindows(await ask("summary_new_hub", SUMMARY_URL, NEW_USER_AGENT));
+    if (hasGemini(retry)) windows = retry;
+  }
+  for (const [name, url, parse] of [["quota", QUOTA_URL, quotaWindows], ["models", MODELS_URL, availableModelWindows]]) {
+    if (hasGemini(windows) && windows.length) break;
+    const found = parse(await ask(name, url));
+    const extra = windows.length ? found.filter((w) => w.label.startsWith("Gemini ")) : found;
+    windows = [...windows, ...extra];
+  }
+  windows = sortWindows(windows);
   if (!windows.length) {
     const err = new Error("사용량 조회 실패: 응답에 한도 숫자가 없어요. 카드의 '원본 응답'을 열어 보여주세요.");
     // 원인을 찾을 수 있게 받은 응답을 남겨요. (토큰·이메일은 들어 있지 않아요)
