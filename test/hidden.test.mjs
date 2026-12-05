@@ -91,3 +91,25 @@ test("the widget leaves out hidden services unless the Parameter names them", as
   // 예전 서버 응답(hidden 없음)에서는 앞에서부터 보여줘요. (중간 위젯은 최대 4개)
   assert.deepEqual(names(await runWidget("medium", { claude: p, codex: p, gemini: p, grok: p })), ["Claude", "Codex", "Gemini", "Grok"]);
 });
+
+test("the service order is validated, saved and returned, and can be saved alone", async () => {
+  await settings({ hidden: [] });
+  const saved = await (await settings({ order: ["grok", "nope", "antigravity", "grok", "claude"] })).json();
+  assert.deepEqual(saved.order, ["grok", "antigravity", "claude", "codex", "gemini"], "unknown names and duplicates dropped, missing ones appended");
+  assert.equal(saved.hidden, undefined, "saving the order leaves the hidden list alone");
+  const dash = await (await mf.dispatchFetch("https://worker.test/api/usage", { headers: authed })).json();
+  assert.deepEqual(dash.order, ["grok", "antigravity", "claude", "codex", "gemini"]);
+  const widget = await (await mf.dispatchFetch("https://worker.test/api/widget?key=wkey")).json();
+  assert.deepEqual(widget.order, ["grok", "antigravity", "claude", "codex", "gemini"]);
+  assert.equal((await settings({ foo: 1 })).status, 400);
+});
+
+test("the widget fills its slots in the saved order, skipping hidden services", async () => {
+  const p = { connected: true, ok: true, fetched_at: 1, windows: [{ label: "주간", used_percent: 5, resets_at: null }] };
+  const base = { claude: p, codex: p, gemini: p, grok: p, antigravity: p };
+  const names = (texts) => texts.filter((t) => ["Claude", "Codex", "Gemini", "Grok", "Antigravity"].includes(t));
+  const order = ["grok", "antigravity", "claude", "codex", "gemini"];
+  assert.deepEqual(names(await runWidget("medium", { ...base, order, hidden: ["antigravity"] })), ["Grok", "Claude", "Codex", "Gemini"]);
+  assert.deepEqual(names(await runWidget("large", { ...base, order, hidden: [] })), ["Grok", "Antigravity", "Claude", "Codex", "Gemini"]);
+  assert.deepEqual(names(await runWidget("medium", { ...base, order, hidden: [] }, "gemini,claude")), ["Gemini", "Claude"], "an explicit Parameter still wins");
+});

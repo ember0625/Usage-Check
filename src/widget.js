@@ -450,9 +450,12 @@ if (MANUAL) {
   const titles = { claude: "Claude", codex: "Codex", gemini: "Gemini", grok: "Grok", antigravity: "Antigravity" };
   // Parameter에 claude,gemini처럼 적으면 그 서비스만 그 순서로 보여줘요.
   const requested = String(args.widgetParameter || "").toLowerCase().split(",").map((v) => v.trim()).filter((v) => Object.keys(titles).includes(v));
-  // Parameter가 없으면 대시보드의 '표시할 서비스'에서 켠 서비스만 보여줘요.
+  // Parameter가 없으면 대시보드의 '표시할 서비스'에서 정한 순서대로, 켠 서비스만 보여줘요.
+  // 작은 위젯은 1~4번이 왼쪽 위 → 오른쪽 위 → 왼쪽 아래 → 오른쪽 아래 자리에 들어가요.
   const hidden = Array.isArray(data.hidden) ? data.hidden : [];
-  const names = [...new Set(requested.length ? requested : Object.keys(titles).filter((name) => !hidden.includes(name)))].slice(0, family === "large" ? 5 : 4);
+  const saved = Array.isArray(data.order) ? data.order.filter((name) => titles[name]) : [];
+  const ordered = [...new Set([...saved, ...Object.keys(titles)])];
+  const names = [...new Set(requested.length ? requested : ordered.filter((name) => !hidden.includes(name)))].slice(0, family === "large" ? 5 : 4);
   const S = { ...(SIZES[family] || SIZES.medium) };
   if (family !== "small" && family !== "large" && gridSize(family).width <= 292) {
     Object.assign(S, { padX: 11, name: 9.5, label: 8, pct: 10, icon: 12, timer: 7, colGap: 9 });

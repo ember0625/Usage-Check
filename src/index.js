@@ -125,10 +125,12 @@ async function handle(request, env, ctx) {
   // 대시보드·위젯에 보여줄 서비스 고르기 (구독을 잠시 쉬는 서비스를 숨겨요)
   if (pathname === "/api/settings" && request.method === "POST") {
     const body = await request.json().catch(() => ({}));
-    if (!Array.isArray(body.hidden)) return json({ error: "잘못된 요청" }, 400);
-    const hidden = cleanHidden(body.hidden);
-    await stateSet(env, HIDDEN_KEY, hidden);
-    return json({ hidden });
+    const hasHidden = Array.isArray(body.hidden), hasOrder = Array.isArray(body.order);
+    if (!hasHidden && !hasOrder) return json({ error: "잘못된 요청" }, 400);
+    const out = {};
+    if (hasHidden) await stateSet(env, HIDDEN_KEY, (out.hidden = cleanHidden(body.hidden)));
+    if (hasOrder) await stateSet(env, ORDER_KEY, (out.order = cleanOrder(body.order)));
+    return json(out);
   }
 
   if (pathname === "/api/claude/diag" && request.method === "GET") {
@@ -220,10 +222,17 @@ async function refreshAll(env, snap) {
 
 // ---- 보여줄 서비스 ----
 const HIDDEN_KEY = "settings:hidden";
+const ORDER_KEY = "settings:order";
 const SERVICES = ["claude", "codex", "gemini", "grok", "antigravity"];
 
 function cleanHidden(list) {
   return SERVICES.filter((name) => Array.isArray(list) && list.includes(name));
+}
+
+// 사용자가 정한 순서. 모르는 이름·중복은 빼고, 빠진 서비스는 기본 순서대로 뒤에 붙여요.
+function cleanOrder(list) {
+  const picked = Array.isArray(list) ? list.filter((name, i) => SERVICES.includes(name) && list.indexOf(name) === i) : [];
+  return [...picked, ...SERVICES.filter((name) => !picked.includes(name))];
 }
 
 function hiddenOf(snap) {
@@ -232,7 +241,7 @@ function hiddenOf(snap) {
 
 // 대시보드·위젯·중계 요청이 쓰는 값을 저장소에 한 번만 물어서 가져와요.
 // 결과: { connected: { claude, codex }, "usage:claude": …, "usage:codex": …, … }
-const SNAPSHOT_KEYS = ["usage:claude", "usage:codex", "usage:gemini", "usage:grok", "usage:antigravity", "dispatch:codex", LOGIN_TOKEN_KEY, "settings:hidden"];
+const SNAPSHOT_KEYS = ["usage:claude", "usage:codex", "usage:gemini", "usage:grok", "usage:antigravity", "dispatch:codex", LOGIN_TOKEN_KEY, "settings:hidden", "settings:order"];
 
 async function snapshot(env) {
   const { connected, state } = await tokenStore(env).overview(SNAPSHOT_KEYS);
@@ -264,6 +273,7 @@ async function overviewFrom(env, snap, { skipLoginToken = false } = {}) {
     for (const name of needLogin) out[name].login_url = `/${name}/login?t=${t}`;
   }
   out.hidden = [...hiddenOf(snap)];
+  out.order = cleanOrder(snap[ORDER_KEY]);
   out.now = now();
   return out;
 }
@@ -399,6 +409,7 @@ async function widgetData(env, url) {
     codex: { ...pick(all.codex), refreshing: (relayRefreshing && all.codex.connected) || pending(all.codex), dispatch: relayDispatch },
     gemini: { ...pick(all.gemini), refreshing: (relayRefreshing && all.gemini.connected) || pending(all.gemini), dispatch: all.gemini.connected ? relayDispatch : null },
     hidden: all.hidden,
+    order: all.order,
     now: all.now,
   });
 }
