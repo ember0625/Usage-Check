@@ -1,4 +1,5 @@
 import { BRAND_LOGOS } from "./brand-logos.js";
+import { SERVICES as SERVICE_LIST } from "./services.js";
 
 export const ICON_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#1B1D20"/><rect x="14" y="34" width="9" height="18" rx="3" fill="#D97757"/><rect x="28" y="22" width="9" height="30" rx="3" fill="#2DC8A8"/><rect x="42" y="12" width="9" height="40" rx="3" fill="#8B8E96"/></svg>';
@@ -15,7 +16,6 @@ const STYLE = `
   --muted: #AFB3BC; --muted2: #A3A7B0; --muted3: #969AA3; --muted4: #878B94;
   --track: #3A3A3C; --shade: #48484A; --ok: #30D158; --warn: #FFD60A; --bad: #FF453A;
   --danger: #E8857A; --danger-text: #F09A8F;
-  --claude: #D97757; --codex: #2DC8A8; --gemini: #8AB4F8; --antigravity: #4285F4;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); }
@@ -166,13 +166,10 @@ textarea:focus, input:focus { border-color: rgba(255,255,255,.28); }
 const SCRIPT = `
 const $ = (s) => document.querySelector(s);
 const BRAND_LOGOS = ${JSON.stringify(BRAND_LOGOS)};
-const PROVIDERS = {
-  claude: { title: "Claude", color: "var(--claude)", logo: BRAND_LOGOS.claude },
-  gemini: { title: "Gemini", color: "var(--gemini)", logo: BRAND_LOGOS.gemini },
-  antigravity: { title: "Antigravity", color: "var(--antigravity)", logo: BRAND_LOGOS.antigravity },
-  grok: { title: "Grok", color: "var(--text)", logo: BRAND_LOGOS.grok },
-  codex: { title: "Codex", color: "var(--codex)", logo: BRAND_LOGOS.codex },
-};
+// 서비스 목록은 services.js 한 곳에서 와요. (이름·색·연결 방식)
+const SERVICE_LIST = ${JSON.stringify(SERVICE_LIST)};
+const PROVIDERS = Object.fromEntries(SERVICE_LIST.map((s) => [s.id, { ...s, logo: BRAND_LOGOS[s.id] }]));
+const RELAY_SERVICES = SERVICE_LIST.filter((s) => s.relay).map((s) => s.id);
 let state = null;
 
 async function api(path, opts = {}) {
@@ -270,7 +267,7 @@ function tickResets() {
 // ---- 화면 상태 ----
 // 다시 그려도 입력값·열림 상태가 유지되도록 여기에 보관해요.
 const ui = { raw: {}, confirm: null, refreshing: false, widgetOpen: false, servicesOpen: false, servicesMsg: "" };
-const SERVICES = ["claude", "codex", "gemini", "grok", "antigravity"];
+const SERVICES = SERVICE_LIST.map((s) => s.id);
 const flows = { paste: {}, device: {} };
 
 // ---- Claude·Antigravity 연결 (코드 붙여넣기 방식) ----
@@ -744,7 +741,7 @@ async function load(refresh) {
   if (refresh) { ui.refreshing = true; renderRefresh(); }
   try {
     state = await api("/api/usage" + (refresh ? "?refresh=1" : ""));
-    for (const name of ["codex", "gemini"]) {
+    for (const name of RELAY_SERVICES) {
       const p = state[name];
       const d = p && p.dispatch;
       if (!p || !p.connected) { delete relayWait[name]; continue; }
@@ -854,7 +851,7 @@ function shell(body, script = "") {
 </html>`;
 }
 
-const TITLE = `<div class="top-text"><h1>AI 사용량</h1><p class="subtitle">Claude·Codex·Gemini·Grok·Antigravity 사용량</p></div>`;
+const TITLE = `<div class="top-text"><h1>AI 사용량</h1><p class="subtitle">${SERVICE_LIST.map((s) => s.title).join("·")} 사용량</p></div>`;
 
 export function renderPage({ authed, setupMissing }) {
   if (setupMissing) {

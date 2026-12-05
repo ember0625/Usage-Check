@@ -1,0 +1,36 @@
+// 서비스 목록. 서비스를 새로 붙이거나 뺄 때는 여기부터 고쳐요.
+// 서버(index.js), 토큰 저장소(tokens.js), 대시보드(page.js), 위젯(widget.js)이 모두 이 목록을 써요.
+// 배열 순서가 기본 표시 순서예요. (사용자는 대시보드의 '표시할 서비스'에서 바꿀 수 있어요)
+//
+// login  연결 방식
+//   "paste"  새 탭의 로그인 페이지에 나온 코드를 붙여넣어요 (claude.js, antigravity.js)
+//   "device" 화면의 코드를 서비스 페이지에서 승인해요 (codex.js, grok.js)
+//   "secret" GitHub Secret에 쿠키를 넣어요. 토큰을 저장하지 않아요 (gemini.js)
+// relay  GitHub Actions 중계로 조회해요. (Codex는 RELAY_SECRET이 있을 때만, Gemini는 항상)
+//        중계가 아닌 서비스는 Cloudflare가 직접 조회해요.
+// weeklyOnly  5시간 한도 없이 주간 한도만 있어요. 위젯에서 5시간 칸을 비워 둬요.
+// color  로고를 못 불러올 때 대신 보여줄 점 색이에요.
+export const SERVICES = [
+  { id: "claude", title: "Claude", color: "#D97757", login: "paste" },
+  { id: "codex", title: "Codex", color: "#2DC8A8", login: "device", relay: true },
+  { id: "gemini", title: "Gemini", color: "#8AB4F8", login: "secret", relay: true },
+  { id: "grok", title: "Grok", color: "#F2F3F5", login: "device", weeklyOnly: true },
+  { id: "antigravity", title: "Antigravity", color: "#4285F4", login: "paste" },
+];
+
+export const SERVICE_IDS = SERVICES.map((s) => s.id);
+
+export function service(id) {
+  return SERVICES.find((s) => s.id === id);
+}
+
+/** 연결 방식이 kind인 서비스 이름들 */
+export function idsWithLogin(kind) {
+  return SERVICES.filter((s) => s.login === kind).map((s) => s.id);
+}
+
+/** 로그인 토큰을 저장소(Durable Object)에 두는 서비스 (Gemini는 GitHub Secret이라 빠져요) */
+export const TOKEN_SERVICES = SERVICES.filter((s) => s.login !== "secret").map((s) => s.id);
+
+/** 중계를 쓰는 서비스 */
+export const RELAY_SERVICES = SERVICES.filter((s) => s.relay).map((s) => s.id);

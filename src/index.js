@@ -6,14 +6,18 @@ import { validateUsage as validateGeminiUsage, ERROR_MESSAGES as GEMINI_ERRORS }
 import { ICON_SVG, renderPage } from "./page.js";
 import { widgetScript } from "./widget.js";
 import { tokenStore } from "./tokens.js";
+import { RELAY_SERVICES, SERVICE_IDS, TOKEN_SERVICES, idsWithLogin, service } from "./services.js";
 import { AuthExpiredError, randomToken } from "./util.js";
 
 // 토큰 저장소 Durable Object (wrangler.toml의 TOKENS 바인딩)
 export { TokenStore } from "./tokens.js";
 
+// 로그인 토큰이 있는 서비스의 로그인·조회 코드 (이름은 services.js의 TOKEN_SERVICES와 같아요)
 const PROVIDERS = { claude, codex, grok, antigravity };
 // 붙여넣기로 로그인하는 서비스 (로그인 페이지에 코드가 나와요)
-const PASTE_LOGIN = ["claude", "antigravity"];
+const PASTE_LOGIN = idsWithLogin("paste");
+const LOGIN_PAGE = new RegExp(`^/(${PASTE_LOGIN.join("|")})/login$`);
+const PROVIDER_API = new RegExp(`^/api/(${TOKEN_SERVICES.join("|")})/(start|finish|poll|disconnect)$`);
 const SESSION_COOKIE = "uc_session";
 const SESSION_TTL = 60 * 60 * 24 * 30;
 
@@ -87,7 +91,7 @@ async function handle(request, env, ctx) {
 
   // 로그인 페이지로 바로 보내는 링크. 비동기 처리 없이 열 수 있어서 휴대폰 팝업 차단에 걸리지 않아요.
   // 홈 화면 앱에서 연 링크는 Safari로 넘어가 쿠키가 없을 수 있어서, 1회용 토큰(t)도 받아요.
-  const loginRoute = pathname.match(/^\/(claude|antigravity)\/login$/);
+  const loginRoute = pathname.match(LOGIN_PAGE);
   if (loginRoute && request.method === "GET") {
     const t = url.searchParams.get("t");
     const saved = t ? await stateGet(env, LOGIN_TOKEN_KEY) : null;
@@ -150,7 +154,7 @@ async function handle(request, env, ctx) {
     });
   }
 
-  const m = pathname.match(/^\/api\/(claude|codex|grok|antigravity)\/(start|finish|poll|disconnect)$/);
+  const m = pathname.match(PROVIDER_API);
   if (m && request.method === "POST") {
     const [, name, action] = m;
     const p = PROVIDERS[name];
@@ -161,7 +165,7 @@ async function handle(request, env, ctx) {
       ctx.waitUntil(refreshOne(env, name));
       return json({ ok: true });
     }
-    if (action === "poll" && (name === "codex" || name === "grok")) {
+    if (action === "poll" && service(name).login === "device") {
       const r = await p.pollLogin(env);
       if (!r.pending && !r.error) {
         // Grok은 저장소(grokLogin)가 로그인하면서 이미 지웠어요.
@@ -184,7 +188,7 @@ async function handle(request, env, ctx) {
 // chatgpt.com이 Cloudflare Worker에서 오는 요청을 막아서, RELAY_SECRET이 있으면
 // Codex 조회는 GitHub Actions(scripts/codex-relay.mjs)가 대신 해요.
 function usesRelay(env, name) {
-  return name === "codex" && !!env.RELAY_SECRET;
+  return !!service(name)?.relay && !!env.RELAY_SECRET;
 }
 
 async function refreshOne(env, name) {
@@ -223,7 +227,7 @@ async function refreshAll(env, snap) {
 // ---- 보여줄 서비스 ----
 const HIDDEN_KEY = "settings:hidden";
 const ORDER_KEY = "settings:order";
-const SERVICES = ["claude", "codex", "gemini", "grok", "antigravity"];
+const SERVICES = SERVICE_IDS;
 
 function cleanHidden(list) {
   return SERVICES.filter((name) => Array.isArray(list) && list.includes(name));
@@ -241,7 +245,7 @@ function hiddenOf(snap) {
 
 // 대시보드·위젯·중계 요청이 쓰는 값을 저장소에 한 번만 물어서 가져와요.
 // 결과: { connected: { claude, codex }, "usage:claude": …, "usage:codex": …, … }
-const SNAPSHOT_KEYS = ["usage:claude", "usage:codex", "usage:gemini", "usage:grok", "usage:antigravity", "dispatch:codex", LOGIN_TOKEN_KEY, "settings:hidden", "settings:order"];
+const SNAPSHOT_KEYS = [...SERVICE_IDS.map((id) => `usage:${id}`), "dispatch:codex", LOGIN_TOKEN_KEY, "settings:hidden", "settings:order"];
 
 async function snapshot(env) {
   const { connected, state } = await tokenStore(env).overview(SNAPSHOT_KEYS);
@@ -379,17 +383,14 @@ async function widgetData(env, url) {
   if (url.searchParams.get("refresh") === "1") {
     const force = url.searchParams.get("force") === "1";
     const hidden = hiddenOf(snap);
-    const refreshClaude = snap.connected.claude && !hidden.has("claude") && (force || age(snap["usage:claude"]) >= WIDGET_MAX_AGE);
-    const refreshGrok = snap.connected.grok && !hidden.has("grok") && (force || age(snap["usage:grok"]) >= WIDGET_MAX_AGE);
-    const refreshAgy = snap.connected.antigravity && !hidden.has("antigravity") && (force || age(snap["usage:antigravity"]) >= WIDGET_MAX_AGE);
-    const jobs = [];
-    if (refreshClaude) jobs.push(refreshOne(env, "claude"));
-    if (refreshGrok) jobs.push(refreshOne(env, "grok"));
-    if (refreshAgy) jobs.push(refreshOne(env, "antigravity"));
+    // Cloudflare가 직접 조회하는 서비스(중계가 아닌 것) 중 연결돼 있고, 켜져 있고, 오래된 것만 새로 조회해요.
+    const direct = TOKEN_SERVICES.filter((id) => !service(id).relay && snap.connected[id] && !hidden.has(id)
+      && (force || age(snap[`usage:${id}`]) >= WIDGET_MAX_AGE));
+    const jobs = direct.map((id) => refreshOne(env, id));
     jobs.push(refreshRelayIfStale(env, force, snap).then((d) => { relayRefreshing = !!d?.started || d?.reason === "recent"; relayDispatch = d; }));
     await Promise.all(jobs);
     // 새로 조회했거나 중계 요청 시각이 바뀌었을 때만 다시 읽어요.
-    if (refreshClaude || refreshGrok || refreshAgy || relayDispatch?.started) snap = await snapshot(env);
+    if (direct.length || relayDispatch?.started) snap = await snapshot(env);
   }
 
   const all = await overviewFrom(env, snap, { skipLoginToken: true });
@@ -402,12 +403,17 @@ async function widgetData(env, url) {
     error_at: p.usage?.error_at ?? null,
     windows: (p.usage?.windows || []).map(({ label, used_percent, resets_at }) => ({ label, used_percent, resets_at })),
   });
+  const services = {};
+  for (const id of SERVICE_IDS) {
+    services[id] = pick(all[id]);
+    // 중계 서비스는 GitHub Actions가 조회 중인지와 중계 요청 결과도 알려줘요.
+    if (RELAY_SERVICES.includes(id)) {
+      services[id].refreshing = (relayRefreshing && all[id].connected) || pending(all[id]);
+      services[id].dispatch = id === "codex" || all[id].connected ? relayDispatch : null;
+    }
+  }
   return json({
-    claude: pick(all.claude),
-    grok: pick(all.grok),
-    antigravity: pick(all.antigravity),
-    codex: { ...pick(all.codex), refreshing: (relayRefreshing && all.codex.connected) || pending(all.codex), dispatch: relayDispatch },
-    gemini: { ...pick(all.gemini), refreshing: (relayRefreshing && all.gemini.connected) || pending(all.gemini), dispatch: all.gemini.connected ? relayDispatch : null },
+    ...services,
     hidden: all.hidden,
     order: all.order,
     now: all.now,
