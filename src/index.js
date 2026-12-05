@@ -206,6 +206,8 @@ async function refreshOne(env, name) {
       needs_reconnect: err instanceof AuthExpiredError,
       error_at: now(),
     };
+    // 응답 형식을 해석하지 못했을 때는 받은 응답을 남겨서 '원본 응답'에서 볼 수 있게 해요.
+    if (err.raw) entry.raw = err.raw;
   }
   await stateSet(env, `usage:${name}`, entry);
 }

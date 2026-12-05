@@ -71,35 +71,91 @@ export async function refreshTokens(tokens, env) {
 const FAMILY_ORDER = ["Gemini", "Claude·GPT"];
 const CADENCE_ORDER = ["5시간", "주간"];
 
-/** 그룹(Gemini / Claude·GPT)마다 5시간·주간 한도를 꺼내요. 남은 비율을 사용률(%)로 바꿔요. */
-export function normalize(raw) {
+function familyOf(name) {
+  const text = String(name || "");
+  return /gemini/i.test(text) ? "Gemini" : /claude|gpt/i.test(text) ? "Claude·GPT" : null;
+}
+
+const usedOf = (left) => Math.round(Math.min(100, Math.max(0, (1 - left) * 100)) * 10) / 10;
+
+function sortWindows(windows) {
+  const rank = (list, v) => (list.includes(v) ? list.indexOf(v) : list.length);
+  return windows.sort((a, b) => {
+    const [fa, ca] = a.label.split(" ");
+    const [fb, cb] = b.label.split(" ");
+    return rank(FAMILY_ORDER, fa) - rank(FAMILY_ORDER, fb) || rank(CADENCE_ORDER, ca) - rank(CADENCE_ORDER, cb);
+  });
+}
+
+/** 1순위: 사용량 요약(retrieveUserQuotaSummary). 그룹(Gemini / Claude·GPT)마다 5시간·주간 한도. */
+export function summaryWindows(raw) {
   const groups = raw?.response?.groups ?? raw?.groups;
   const windows = [];
   for (const group of Array.isArray(groups) ? groups : []) {
     const gname = String(group?.displayName || "");
-    const family = /gemini/i.test(gname) ? "Gemini" : /claude|gpt/i.test(gname) ? "Claude·GPT" : gname.trim() || "기타";
+    const family = familyOf(gname) || gname.trim() || "기타";
     for (const b of Array.isArray(group?.buckets) ? group.buckets : []) {
       if (!b || b.disabled) continue;
       const r = b.remaining || {};
       const left = typeof r.remainingFraction === "number" ? r.remainingFraction
-        : r.case === "remainingFraction" && typeof r.value === "number" ? r.value : null;
+        : r.case === "remainingFraction" && typeof r.value === "number" ? r.value
+        : typeof b.remainingFraction === "number" ? b.remainingFraction : null;
+      // 남은 비율이 없는 칸(설명만 있는 칸)은 알 수 없는 값이라 건너뛰어요.
       if (left === null || !Number.isFinite(left)) continue;
       const hint = `${b.bucketId || ""} ${b.displayName || ""}`;
       const cadence = /5h|5-hour|five|session/i.test(hint) ? "5시간" : /week/i.test(hint) ? "주간" : String(b.displayName || b.bucketId || "한도");
       windows.push({
         id: String(b.bucketId || `${family}-${cadence}`),
         label: `${family} ${cadence}`,
-        used_percent: Math.round(Math.min(100, Math.max(0, (1 - left) * 100)) * 10) / 10,
+        used_percent: usedOf(left),
         resets_at: toEpochSeconds(b.resetTime),
       });
     }
   }
+  return sortWindows(windows);
+}
+
+// 모델별 한도(2·3순위)는 Gemini / Claude·GPT로 묶어서, 그룹마다 가장 많이 쓴 모델을 보여줘요.
+// 초기화까지 6시간 안쪽이면 5시간 한도, 그보다 길면 주간 한도로 봐요.
+function modelWindows(entries) {
+  const best = {};
+  const now = Date.now() / 1000;
+  for (const { id, left, reset } of entries) {
+    if (/image|embed|autocomplete|tab_|lite/i.test(id)) continue;
+    const family = familyOf(id);
+    if (!family || left === null || !Number.isFinite(left)) continue;
+    const resetsAt = toEpochSeconds(reset);
+    const cadence = resetsAt && resetsAt - now > 6 * 3600 ? "주간" : "5시간";
+    const key = family + " " + cadence;
+    if (!best[key] || left < best[key].left) best[key] = { id, left, resetsAt };
+  }
+  return sortWindows(Object.entries(best).map(([label, b]) => ({ id: b.id, label, used_percent: usedOf(b.left), resets_at: b.resetsAt })));
+}
+
+/** 2순위: retrieveUserQuota의 모델별 남은 비율 */
+export function quotaWindows(raw) {
+  const buckets = raw?.response?.buckets ?? raw?.buckets;
+  return modelWindows((Array.isArray(buckets) ? buckets : []).map((b) => ({
+    id: String(b?.modelId || ""), left: typeof b?.remainingFraction === "number" ? b.remainingFraction : null, reset: b?.resetTime,
+  })));
+}
+
+/**
+ * 3순위: fetchAvailableModels의 모델별 남은 비율.
+ * 모두 100%면 실제 한도가 아니라 "쓸 수 있는 모델" 목록일 수 있어서 쓰지 않아요.
+ */
+export function availableModelWindows(raw) {
+  const models = raw?.response?.models ?? raw?.models;
+  const entries = Object.entries(models && typeof models === "object" ? models : {}).map(([id, m]) => ({
+    id, left: typeof m?.quotaInfo?.remainingFraction === "number" ? m.quotaInfo.remainingFraction : null, reset: m?.quotaInfo?.resetTime,
+  }));
+  if (entries.length && entries.every((e) => e.left === null || e.left >= 0.999)) return [];
+  return modelWindows(entries);
+}
+
+/** 사용량 요약만으로 한도를 꺼내요. (없으면 오류) */
+export function normalize(raw) {
+  const windows = summaryWindows(raw);
   if (!windows.length) throw new Error("사용량 조회 실패: 응답에 한도 정보가 없어요 (요금제를 확인해 주세요)");
-  const rank = (list, v) => (list.includes(v) ? list.indexOf(v) : list.length);
-  windows.sort((a, b) => {
-    const [fa, ca] = a.label.split(" ");
-    const [fb, cb] = b.label.split(" ");
-    return rank(FAMILY_ORDER, fa) - rank(FAMILY_ORDER, fb) || rank(CADENCE_ORDER, ca) - rank(CADENCE_ORDER, cb);
-  });
   return { windows, raw };
 }
