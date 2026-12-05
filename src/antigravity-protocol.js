@@ -78,7 +78,7 @@ function familyOf(name) {
 
 const usedOf = (left) => Math.round(Math.min(100, Math.max(0, (1 - left) * 100)) * 10) / 10;
 
-function sortWindows(windows) {
+export function sortWindows(windows) {
   const rank = (list, v) => (list.includes(v) ? list.indexOf(v) : list.length);
   return windows.sort((a, b) => {
     const [fa, ca] = a.label.split(" ");
@@ -102,7 +102,7 @@ export function summaryWindows(raw) {
         : typeof b.remainingFraction === "number" ? b.remainingFraction : null;
       // 남은 비율이 없는 칸(설명만 있는 칸)은 알 수 없는 값이라 건너뛰어요.
       if (left === null || !Number.isFinite(left)) continue;
-      const hint = `${b.bucketId || ""} ${b.displayName || ""}`;
+      const hint = `${b.window || ""} ${b.bucketId || ""} ${b.displayName || ""}`;
       const cadence = /5h|5-hour|five|session/i.test(hint) ? "5시간" : /week/i.test(hint) ? "주간" : String(b.displayName || b.bucketId || "한도");
       windows.push({
         id: String(b.bucketId || `${family}-${cadence}`),

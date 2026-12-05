@@ -188,3 +188,39 @@ test("when the summary has no numbers the other quota endpoints are used, and un
   assert.match(a.usage.raw.quota, /403/);
   assert.ok(!JSON.stringify(a.usage.raw).includes("at2"), "no token in the kept reply");
 });
+
+// 실제 Google AI Pro 계정에서 받은 응답 형식: Claude·GPT 그룹만 있고, 남은 비율이 칸 바로 아래에 있어요.
+const claudeOnly = { groups: [{ displayName: "Claude and GPT models", buckets: [
+  { bucketId: "3p-weekly", displayName: "Weekly Limit Remaining", window: "weekly", remainingFraction: 1 },
+  { bucketId: "3p-5h", displayName: "Five Hour Limit Remaining", window: "5h", remainingFraction: 0.75 },
+] }] };
+
+test("a missing Gemini group is asked again with a newer Hub identity, then filled from model quotas", async () => {
+  await store.write("antigravity", { access_token: "at3", refresh_token: "rt3", expires_at: Math.floor(Date.now() / 1000) + 7200 });
+  google["cloudcode-pa.googleapis.com/v1internal:loadCodeAssist"] = () => Response.json({ cloudaicompanionProject: "proj-3", paidTier: { name: "Google AI Pro" } });
+  google["daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary"] = (_body, req) =>
+    Response.json(/2\.24\.0/.test(req.headers.get("User-Agent")) ? summary(0.5, 0.9, 0.75, 1) : claudeOnly);
+  let a = await usage();
+  assert.deepEqual(a.usage.windows.map((w) => [w.label, w.used_percent]), [
+    ["Gemini 5시간", 50], ["Gemini 주간", 10], ["Claude·GPT 5시간", 25], ["Claude·GPT 주간", 0],
+  ], "the newer Hub identity returns the Gemini group");
+
+  // 최신 Hub 형식으로도 Gemini가 없으면 모델별 한도에서 Gemini만 가져와 합쳐요.
+  google["daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary"] = () => Response.json(claudeOnly);
+  google["cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota"] = () => Response.json({ buckets: [
+    { modelId: "gemini-3-pro", remainingFraction: 0.6, resetTime: new Date(Date.now() + 3600e3).toISOString() },
+    { modelId: "claude-opus", remainingFraction: 0.1, resetTime: new Date(Date.now() + 3600e3).toISOString() },
+  ] });
+  a = await usage();
+  assert.deepEqual(a.usage.windows.map((w) => [w.label, w.used_percent]), [
+    ["Gemini 5시간", 40], ["Claude·GPT 5시간", 25], ["Claude·GPT 주간", 0],
+  ], "Claude·GPT stays from the summary, only Gemini comes from model quotas");
+
+  // 어디에도 Gemini가 없으면 Claude·GPT만 보여줘요.
+  google["cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota"] = () => Response.json({ buckets: [] });
+  google["cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels"] = () => Response.json({ models: {} });
+  a = await usage();
+  assert.equal(a.usage.ok, true);
+  assert.deepEqual(a.usage.windows.map((w) => w.label), ["Claude·GPT 5시간", "Claude·GPT 주간"]);
+  assert.ok("summary_new_hub" in a.usage.raw);
+});
