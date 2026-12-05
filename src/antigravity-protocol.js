@@ -8,15 +8,22 @@ export const TOKEN_URL = "https://oauth2.googleapis.com/token";
  * GitHub이 비밀값으로 보고 공개 레포에 올리는 걸 막아서 Cloudflare Secret에 넣어 써요.
  * (ANTIGRAVITY_CLIENT_ID, ANTIGRAVITY_CLIENT_SECRET — README 참고)
  */
+// 휴대폰에서 Secret을 넣다 보면 이름 줄·따옴표·공백이 같이 들어가기 쉬워서, 마지막 값만 써요.
+// 예: "ANTIGRAVITY_CLIENT_ID\n1071…apps.googleusercontent.com" → "1071…apps.googleusercontent.com"
+function secretValue(raw) {
+  return String(raw || "").replace(/["'`]/g, " ").trim().split(/\s+/).pop() || "";
+}
+
 export function oauthClient(env) {
-  const id = String(env?.ANTIGRAVITY_CLIENT_ID || "").trim();
-  const secret = String(env?.ANTIGRAVITY_CLIENT_SECRET || "").trim();
+  const id = secretValue(env?.ANTIGRAVITY_CLIENT_ID);
+  const secret = secretValue(env?.ANTIGRAVITY_CLIENT_SECRET);
   if (!id || !secret) throw new Error("Cloudflare에 ANTIGRAVITY_CLIENT_ID·ANTIGRAVITY_CLIENT_SECRET Secret이 없어요. README의 'Antigravity 연결'을 봐 주세요.");
+  if (!id.endsWith(".apps.googleusercontent.com")) throw new Error("ANTIGRAVITY_CLIENT_ID 값이 이상해요. '….apps.googleusercontent.com'으로 끝나는 값만 넣어 주세요.");
   return { id, secret };
 }
 
 export function isConfigured(env) {
-  return !!(String(env?.ANTIGRAVITY_CLIENT_ID || "").trim() && String(env?.ANTIGRAVITY_CLIENT_SECRET || "").trim());
+  return !!(secretValue(env?.ANTIGRAVITY_CLIENT_ID) && secretValue(env?.ANTIGRAVITY_CLIENT_SECRET));
 }
 
 /** 붙여넣은 값에서 코드를 꺼내요. 코드만 붙여넣어도, 주소 전체를 붙여넣어도 돼요. */

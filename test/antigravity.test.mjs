@@ -2,7 +2,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { normalize, parsePasted } from "../src/antigravity-protocol.js";
+import { normalize, oauthClient, parsePasted } from "../src/antigravity-protocol.js";
 
 // 가짜 Google 서버로 로그인(코드 붙여넣기) → 토큰 교환 → 사용량 조회까지 확인해요.
 let mf, kv, store, google = {};
@@ -48,6 +48,14 @@ test("pasted codes are read from a bare code or the whole callback address", () 
   assert.deepEqual(parsePasted("  4/0Abc-123  "), { code: "4/0Abc-123", state: "" });
   assert.deepEqual(parsePasted("https://antigravity.google/oauth-callback?state=s1&code=4%2F0Abc&scope=x"), { code: "4/0Abc", state: "s1" });
   assert.deepEqual(parsePasted(""), { code: "", state: "" });
+});
+
+test("client values pasted with their names, quotes or spaces still work", () => {
+  const id = "123-abc.apps.googleusercontent.com";
+  assert.deepEqual(oauthClient({ ANTIGRAVITY_CLIENT_ID: "ANTIGRAVITY_CLIENT_ID\n" + id + "\n", ANTIGRAVITY_CLIENT_SECRET: ' "s3cret" ' }), { id, secret: "s3cret" });
+  assert.deepEqual(oauthClient({ ANTIGRAVITY_CLIENT_ID: id, ANTIGRAVITY_CLIENT_SECRET: "ANTIGRAVITY_CLIENT_SECRET s3cret" }), { id, secret: "s3cret" });
+  assert.throws(() => oauthClient({ ANTIGRAVITY_CLIENT_ID: "oops", ANTIGRAVITY_CLIENT_SECRET: "s" }), /apps\.googleusercontent\.com/);
+  assert.throws(() => oauthClient({}), /Secret이 없어요/);
 });
 
 test("quota groups become Gemini and Claude·GPT limits, five-hour before weekly", () => {
