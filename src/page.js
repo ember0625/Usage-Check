@@ -131,11 +131,30 @@ textarea:focus, input:focus { border-color: rgba(255,255,255,.28); }
 .empty { margin-top: 18px; font-size: 14px; color: var(--muted3); }
 
 .toggle-list { display: flex; flex-direction: column; }
-.toggle-row { display: flex; align-items: center; gap: 12px; min-height: 48px; cursor: pointer; }
+.toggle-row { display: flex; align-items: center; gap: 10px; min-height: 56px; }
 .toggle-row + .toggle-row { border-top: 1px solid var(--line); }
 .toggle-row .logo { width: 22px; height: 22px; }
-.toggle-name { flex: 1; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
-.toggle-row input { width: 22px; height: 22px; margin: 0; accent-color: var(--ok); cursor: pointer; }
+.toggle-row.off .logo, .toggle-row.off .toggle-name { opacity: .4; }
+.slot { width: 18px; flex: none; text-align: center; font-size: 13px; font-weight: 600; color: var(--muted3); }
+.toggle-name { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.order-btn {
+  width: 34px; height: 34px; flex: none; border: 0; border-radius: 9px; padding: 0;
+  background: rgba(255,255,255,.06); color: var(--text2); font-size: 15px; line-height: 1;
+}
+.order-btn:active { background: rgba(255,255,255,.12); }
+.order-btn:disabled { opacity: .25; }
+/* iOS 설정 앱 같은 켜기/끄기 스위치 (기본 체크박스는 아이폰에서 검은 네모로 보여요) */
+.switch {
+  -webkit-appearance: none; appearance: none; position: relative; flex: none; margin: 0 0 0 4px;
+  width: 51px; height: 31px; border-radius: 999px; background: var(--track); cursor: pointer; transition: background .2s;
+}
+.switch::before {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%;
+  background: #fff; box-shadow: 0 2px 4px rgba(0,0,0,.35); transition: transform .2s;
+}
+.switch:checked { background: var(--ok); }
+.switch:checked::before { transform: translateX(20px); }
+.switch:focus-visible { outline: 2px solid var(--text2); outline-offset: 2px; }
 .widget-head { display: flex; align-items: center; gap: 10px; width: 100%; background: none; border: 0; padding: 0; color: inherit; text-align: left; }
 .widget-head .tri { color: var(--muted); font-size: 10px; }
 
@@ -551,41 +570,93 @@ function renderGeminiCard(card, s) {
 // ---- 보여줄 서비스 ----
 // 구독을 잠시 쉬는 서비스는 꺼 두면 대시보드와 위젯에서 숨고, 자동 조회도 하지 않아요.
 
+// 사용자가 정한 순서 (서버에 저장). 모르는 이름은 빼고, 빠진 서비스는 뒤에 붙여요.
+function serviceOrder() {
+  const saved = (state.order || []).filter((name, i, list) => SERVICES.includes(name) && list.indexOf(name) === i);
+  return [...saved, ...SERVICES.filter((name) => !saved.includes(name))];
+}
+
+function shownServices() {
+  const hidden = new Set(state.hidden || []);
+  return serviceOrder().filter((name) => !hidden.has(name));
+}
+
 function renderServicesCard() {
   const hidden = new Set(state.hidden || []);
-  const card = el("section", { class: "card", style: ui.servicesOpen ? null : "padding-bottom:20px" },
+  const order = serviceOrder();
+  const card = el("section", { id: "services", class: "card", style: ui.servicesOpen ? null : "padding-bottom:20px" },
     el("button", { class: "widget-head", onclick: () => { ui.servicesOpen = !ui.servicesOpen; render(); } },
       el("h2", {}, "표시할 서비스"),
       el("span", { class: "badge" }, (SERVICES.length - hidden.size) + "/" + SERVICES.length),
       el("span", { class: "tri" + (ui.servicesOpen ? " open" : "") }, "▶")));
   if (!ui.servicesOpen) return card;
-  const list = el("div", { class: "toggle-list" }, SERVICES.map((name) =>
-    el("label", { class: "toggle-row" },
+  let slot = 0;
+  const list = el("div", { class: "toggle-list" }, order.map((name, i) => {
+    const on = !hidden.has(name);
+    const title = PROVIDERS[name].title;
+    return el("div", { class: "toggle-row" + (on ? "" : " off") },
+      // 켜진 서비스의 위젯 자리 번호 (작은 위젯은 1~4번)
+      el("span", { class: "slot" }, on ? String(++slot) : ""),
       logoEl(PROVIDERS[name]),
-      el("span", { class: "toggle-name" }, PROVIDERS[name].title),
-      el("input", { type: "checkbox", checked: !hidden.has(name), "aria-label": PROVIDERS[name].title + " 표시",
-        onchange: (e) => setHidden(name, !e.target.checked) }))));
+      el("span", { class: "toggle-name" }, title),
+      el("button", { class: "order-btn", disabled: i === 0, "aria-label": title + " 위로", onclick: () => moveService(name, -1) }, "↑"),
+      el("button", { class: "order-btn", disabled: i === order.length - 1, "aria-label": title + " 아래로", onclick: () => moveService(name, 1) }, "↓"),
+      el("input", { type: "checkbox", role: "switch", class: "switch", checked: on, "aria-label": title + " 표시",
+        onchange: (e) => setHidden(name, !e.target.checked) }));
+  }));
   card.append(el("div", { class: "panel" }, list,
-    el("span", { class: ui.servicesMsg ? "err" : "note" }, ui.servicesMsg || "끈 서비스는 대시보드와 위젯에서 숨고, 자동 조회도 멈춰요. 연결은 그대로라 다시 켜면 바로 보여요.")));
+    el("span", { class: ui.servicesMsg ? "err" : "note" }, ui.servicesMsg ||
+      "↑↓로 순서를 바꾸면 대시보드와 위젯에 그 순서로 나와요. 작은·중간 위젯은 켜진 서비스 중 1~4번, 큰 위젯은 5번까지 보여줘요. 끈 서비스는 숨고 자동 조회도 멈춰요 (연결은 그대로).")));
   card.append(el("div", { style: "height:6px" }));
   return card;
+}
+
+// 위쪽 카드가 사라지거나 생겨도 '표시할 서비스' 카드가 화면에서 같은 자리에 있게 해요.
+function keepServicesInPlace() {
+  const before = document.getElementById("services");
+  const top = before ? before.getBoundingClientRect().top : null;
+  return () => {
+    const now = document.getElementById("services");
+    if (now && top !== null) window.scrollBy(0, now.getBoundingClientRect().top - top);
+  };
+}
+
+async function saveSettings(change, undo) {
+  ui.servicesMsg = "";
+  const restore = keepServicesInPlace();
+  render();
+  restore();
+  try {
+    const saved = await api("/api/settings", { method: "POST", body: JSON.stringify(change) });
+    if (saved.hidden) state.hidden = saved.hidden;
+    if (saved.order) state.order = saved.order;
+    return true;
+  } catch (e) {
+    undo();
+    ui.servicesMsg = "저장하지 못했어요: " + e.message;
+    const again = keepServicesInPlace();
+    render();
+    again();
+    return false;
+  }
 }
 
 async function setHidden(name, hide) {
   const before = state.hidden || [];
   const next = SERVICES.filter((n) => (n === name ? hide : before.includes(n)));
   state.hidden = next;
-  ui.servicesMsg = "";
-  render();
-  try {
-    state.hidden = (await api("/api/settings", { method: "POST", body: JSON.stringify({ hidden: next }) })).hidden;
-    // 다시 켠 서비스는 오래된 값일 수 있어서 새로 받아와요.
-    if (!hide) load(true);
-  } catch (e) {
-    state.hidden = before;
-    ui.servicesMsg = "저장하지 못했어요: " + e.message;
-  }
-  render();
+  // 다시 켠 서비스는 오래된 값일 수 있어서 새로 받아와요.
+  if (await saveSettings({ hidden: next }, () => { state.hidden = before; }) && !hide) load(true);
+}
+
+async function moveService(name, step) {
+  const before = serviceOrder();
+  const i = before.indexOf(name), j = i + step;
+  if (j < 0 || j >= before.length) return;
+  const next = before.slice();
+  [next[i], next[j]] = [next[j], next[i]];
+  state.order = next;
+  await saveSettings({ order: next }, () => { state.order = before; });
 }
 
 // ---- iOS 위젯 ----
@@ -655,8 +726,7 @@ function render() {
   if (!state) return;
   const active = document.activeElement;
   const wasTyping = active && active.tagName === "TEXTAREA" && !active.readOnly;
-  const hidden = new Set(state.hidden || []);
-  const shown = SERVICES.filter((name) => !hidden.has(name));
+  const shown = shownServices();
   $("#cards").replaceChildren(
     ...(shown.length ? shown.map(renderCard) : [el("section", { class: "card" }, el("p", { class: "empty", style: "margin:0" }, "보여줄 서비스가 없어요. 아래 '표시할 서비스'에서 켜 주세요."))]),
     renderServicesCard(), renderWidgetCard());
