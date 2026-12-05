@@ -1,4 +1,5 @@
 import { BRAND_LOGOS } from "./brand-logos.js";
+import { SERVICES } from "./services.js";
 
 // iOS 홈 화면 위젯용 Scriptable 스크립트를 만들어요.
 // 대시보드의 "iOS 위젯" 칸에서 복사해 Scriptable 앱에 붙여넣으면 돼요.
@@ -23,12 +24,23 @@ const C = {
   ok: new Color("#30D158"),      // systemGreen
   warn: new Color("#FFD60A"),    // systemYellow
   bad: new Color("#FF453A"),     // systemRed
-  claude: new Color("#D97757"),
-  codex: new Color("#2DC8A8"),
-  gemini: new Color("#8AB4F8"),
-  grok: new Color("#F2F3F5"),
-  antigravity: new Color("#4285F4"),
 };
+
+// 서비스 목록 (services.js에서 와요). relay: GitHub Actions 중계, weeklyOnly: 주간 한도만 있음
+const SERVICES = ${JSON.stringify(SERVICES.map(({ id, title, relay, weeklyOnly }) => ({ id, title, relay: !!relay, weeklyOnly: !!weeklyOnly })))};
+const TITLES = Object.fromEntries(SERVICES.map((s) => [s.id, s.title]));
+const WEEKLY_ONLY = SERVICES.filter((s) => s.weeklyOnly).map((s) => s.id);
+const RELAY = SERVICES.filter((s) => s.relay).map((s) => s.id);
+
+// 보여줄 서비스: Parameter(예: claude,gemini)가 있으면 그것만 그 순서로,
+// 없으면 대시보드의 '표시할 서비스'에서 정한 순서대로 켠 서비스만.
+function visibleServices(data) {
+  const requested = String(args.widgetParameter || "").toLowerCase().split(",").map((v) => v.trim()).filter((v) => TITLES[v]);
+  if (requested.length) return [...new Set(requested)];
+  const hidden = Array.isArray(data.hidden) ? data.hidden : [];
+  const saved = Array.isArray(data.order) ? data.order.filter((name) => TITLES[name]) : [];
+  return [...new Set([...saved, ...Object.keys(TITLES)])].filter((name) => !hidden.includes(name));
+}
 
 // 중간·큰 위젯은 서비스마다 한 줄 (로고·이름 | 5시간 | 주간). 작은 위젯은 2×2 링이에요.
 const SIZES = {
@@ -214,7 +226,7 @@ function addRingCell(parent, name, icon, p, D) {
   const windows = p && p.connected ? p.windows || [] : [];
   const pick = (label) => pickWindow(windows, label);
   const rings = [pick("주간")];
-  const fiveHour = name !== "grok" && pick("5시간");
+  const fiveHour = !WEEKLY_ONLY.includes(name) && pick("5시간");
   if (fiveHour) rings.push(fiveHour);
   const stale = p && p.connected && p.fetched_at && Date.now() / 1000 - p.fetched_at > 2700;
   const alert = p && p.connected && p.ok === false ? C.bad : stale ? C.warn : null;
@@ -290,8 +302,9 @@ function addProviderRow(parent, id, title, icon, p, S, width) {
   row.addSpacer(lead);
   const windows = p?.connected ? p.windows || [] : [];
   const pick = (label) => pickWindow(windows, label);
-  // Grok에는 5시간 한도가 없어서 그 칸을 비워 둬요.
-  addUsageColumn(row, id === "grok" ? null : "5시간", id === "grok" ? null : pick("5시간"), p, S, colWidth);
+  // 주간 한도만 있는 서비스(Grok)는 5시간 칸을 비워 둬요.
+  const weeklyOnly = WEEKLY_ONLY.includes(id);
+  addUsageColumn(row, weeklyOnly ? null : "5시간", weeklyOnly ? null : pick("5시간"), p, S, colWidth);
   row.addSpacer(S.colGap);
   addUsageColumn(row, "주간", pick("주간"), p, S, colWidth);
 }
@@ -354,7 +367,10 @@ function relayNote(d) {
 async function manualRefresh() {
   const table = new UITable();
   table.showSeparators = true;
-  const rows = { claude: ["갱신 중…", ""], codex: ["갱신 중…", ""], gemini: ["갱신 중…", ""], grok: ["갱신 중…", ""], foot: "" };
+  // 처음엔 보여줄 서비스를 모르니 전체를 '갱신 중'으로 두고, 응답이 오면 위젯과 같은 순서·설정으로 바꿔요.
+  let names = SERVICES.map((s) => s.id);
+  const rows = { foot: "" };
+  for (const name of names) rows[name] = ["갱신 중…", ""];
   const draw = () => {
     table.removeAllRows();
     const head = new UITableRow();
@@ -362,10 +378,10 @@ async function manualRefresh() {
     head.height = 56;
     head.addText("AI 사용량 새로고침", clock() + " 기준").titleFont = Font.boldSystemFont(20);
     table.addRow(head);
-    for (const [name, title] of [["claude", "Claude"], ["codex", "Codex"], ["gemini", "Gemini"], ["grok", "Grok"]]) {
+    for (const name of names) {
       const r = new UITableRow();
       r.height = 72;
-      const cell = r.addText(title + "  " + rows[name][0], rows[name][1]);
+      const cell = r.addText(TITLES[name] + "  " + rows[name][0], rows[name][1]);
       cell.titleFont = Font.semiboldSystemFont(16);
       cell.subtitleFont = Font.systemFont(13);
       cell.subtitleColor = Color.gray();
@@ -387,26 +403,27 @@ async function manualRefresh() {
   const startedAt = Date.now() / 1000;
   const data = await load();
   if (data.error) {
-    rows.claude = ["불러오기 실패", data.error];
-    rows.codex = ["", ""];
-    rows.gemini = ["", ""];
-    rows.grok = ["", ""];
+    for (const name of names) rows[name] = ["", ""];
+    rows[names[0]] = ["불러오기 실패", data.error];
     draw();
     await shown;
     return;
   }
-  rows.claude = data.claude.ok === false
-    ? ["갱신 실패", "대시보드에서 확인해 주세요"]
-    : [summary(data.claude), "갱신됨 " + clock(data.claude.fetched_at)];
+  names = visibleServices(data);
+  // Cloudflare가 직접 조회하는 서비스는 이 응답이 곧 새 값이에요.
+  for (const name of names.filter((n) => !RELAY.includes(n))) {
+    const p = data[name];
+    rows[name] = p?.ok === false
+      ? [summary(p), "갱신 실패 · 대시보드에서 확인해 주세요"]
+      : [summary(p), p?.fetched_at ? "갱신됨 " + clock(p.fetched_at) : "대시보드에서 연결해 주세요"];
+  }
 
-  rows.grok = data.grok?.ok === false
-    ? [summary(data.grok), "갱신 실패 · 대시보드에서 확인해 주세요"]
-    : [summary(data.grok), data.grok?.fetched_at ? "갱신됨 " + clock(data.grok.fetched_at) : "대시보드에서 연결해 주세요"];
-
+  // 중계 서비스(Codex·Gemini)는 GitHub Actions 결과가 올 때까지 기다려요.
+  const relayNames = names.filter((n) => RELAY.includes(n));
   const pending = new Set();
   let latest = data;
   const updateRows = () => {
-    for (const name of ["codex", "gemini"]) {
+    for (const name of relayNames) {
       const p = latest[name];
       if (pending.has(name)) rows[name] = ["갱신 중…", "GitHub Actions로 조회하는 중"];
       else if (p && p.ok === false && p.connected) rows[name] = [summary(p), "갱신 실패 · 대시보드에서 확인해 주세요"];
@@ -417,7 +434,7 @@ async function manualRefresh() {
       }
     }
   };
-  for (const name of ["codex", "gemini"]) {
+  for (const name of relayNames) {
     if (data[name] && data[name].refreshing) pending.add(name);
   }
   updateRows(); draw();
@@ -447,15 +464,8 @@ if (MANUAL) {
   const data = await load();
   const family = config.widgetFamily || "medium";
   const icons = Object.fromEntries(Object.keys(LOGOS).map((name) => [name, logo(name)]));
-  const titles = { claude: "Claude", codex: "Codex", gemini: "Gemini", grok: "Grok", antigravity: "Antigravity" };
-  // Parameter에 claude,gemini처럼 적으면 그 서비스만 그 순서로 보여줘요.
-  const requested = String(args.widgetParameter || "").toLowerCase().split(",").map((v) => v.trim()).filter((v) => Object.keys(titles).includes(v));
-  // Parameter가 없으면 대시보드의 '표시할 서비스'에서 정한 순서대로, 켠 서비스만 보여줘요.
-  // 작은 위젯은 1~4번이 왼쪽 위 → 오른쪽 위 → 왼쪽 아래 → 오른쪽 아래 자리에 들어가요.
-  const hidden = Array.isArray(data.hidden) ? data.hidden : [];
-  const saved = Array.isArray(data.order) ? data.order.filter((name) => titles[name]) : [];
-  const ordered = [...new Set([...saved, ...Object.keys(titles)])];
-  const names = [...new Set(requested.length ? requested : ordered.filter((name) => !hidden.includes(name)))].slice(0, family === "large" ? 5 : 4);
+  // 작은·중간 위젯은 4개, 큰 위젯은 5개까지. 작은 위젯은 1~4번이 왼쪽 위 → 오른쪽 위 → 왼쪽 아래 → 오른쪽 아래 자리예요.
+  const names = visibleServices(data).slice(0, family === "large" ? 5 : 4);
   const S = { ...(SIZES[family] || SIZES.medium) };
   if (family !== "small" && family !== "large" && gridSize(family).width <= 292) {
     Object.assign(S, { padX: 11, name: 9.5, label: 8, pct: 10, icon: 12, timer: 7, colGap: 9 });
@@ -501,7 +511,7 @@ if (MANUAL) {
     const width = size.width - S.padX * 2;
     names.forEach((name, i) => {
       if (i) widget.addSpacer();
-      addProviderRow(widget, name, titles[name], icons[name], data[name], S, width);
+      addProviderRow(widget, name, TITLES[name], icons[name], data[name], S, width);
     });
     widget.addSpacer();
     addFooter(widget, S, updated);

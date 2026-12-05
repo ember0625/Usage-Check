@@ -188,6 +188,7 @@ GitHub의 예약 실행이 밀려서 값이 15분 넘게 오래되면, Cloudflar
 ```
 
 ```
+src/services.js 서비스 목록 (이름·색·연결 방식) — 서비스를 붙이거나 뺄 때 여기부터
 src/index.js    라우팅, 비밀번호 세션, 15분 크론, 중계 API
 src/tokens.js   토큰·사용량 저장소 (Durable Object)
 src/claude.js   Claude 로그인(OAuth, 코드 붙여넣기)과 사용량 조회
