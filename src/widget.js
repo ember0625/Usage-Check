@@ -77,9 +77,11 @@ async function load(query = "&refresh=1" + (MANUAL ? "&force=1" : "")) {
   }
 }
 
-// 50% 미만 초록, 50% 이상 노랑, 80% 이상 빨강
+// 50% 미만 초록, 50% 이상 노랑, 80% 이상 빨강.
+// 화면에 보이는 숫자(반올림)와 같은 값으로 정해요. (49.6%가 "50%"로 보이면서 초록이 되지 않게)
 function levelColor(p) {
-  return p >= 80 ? C.bad : p >= 50 ? C.warn : C.ok;
+  const shown = Math.round(p);
+  return shown >= 80 ? C.bad : shown >= 50 ? C.warn : C.ok;
 }
 
 function shortLabel(label) {

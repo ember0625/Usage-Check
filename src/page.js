@@ -197,9 +197,11 @@ function el(tag, attrs = {}, ...children) {
   return n;
 }
 
+// 화면에 보이는 숫자(반올림)와 같은 값으로 색을 정해요. (49.6%가 "50%"로 보이면서 초록이 되지 않게)
 function levelColor(p) {
-  if (p >= 80) return "var(--bad)";
-  if (p >= 50) return "var(--warn)";
+  const shown = Math.round(p);
+  if (shown >= 80) return "var(--bad)";
+  if (shown >= 50) return "var(--warn)";
   return "var(--ok)";
 }
 
