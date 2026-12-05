@@ -83,11 +83,11 @@ function runWidget(family, data, parameter = "") {
 test("the widget leaves out hidden services unless the Parameter names them", async () => {
   const p = { connected: true, ok: true, fetched_at: 1, windows: [{ label: "주간", used_percent: 5, resets_at: null }] };
   const data = { claude: p, codex: p, gemini: p, grok: p, hidden: ["gemini", "grok"] };
-  const names = (texts) => texts.filter((t) => ["Claude", "Codex", "Gemini", "Grok"].includes(t));
-  assert.deepEqual(names(await runWidget("medium", data)), ["Claude", "Codex"]);
+  const names = (texts) => texts.filter((t) => ["Claude", "Codex", "Gemini", "Grok", "Antigravity"].includes(t));
+  assert.deepEqual(names(await runWidget("medium", data)), ["Claude", "Codex", "Antigravity"]);
   assert.deepEqual(names(await runWidget("medium", data, "grok")), ["Grok"], "an explicit Parameter wins");
-  const empty = await runWidget("medium", { ...data, hidden: ["claude", "codex", "gemini", "grok"] });
+  const empty = await runWidget("medium", { ...data, hidden: ["claude", "codex", "gemini", "grok", "antigravity"] });
   assert.ok(empty.some((t) => t.includes("보여줄 서비스가 없어요")));
-  // 예전 서버 응답(hidden 없음)에서는 전부 보여줘요.
+  // 예전 서버 응답(hidden 없음)에서는 앞에서부터 보여줘요. (중간 위젯은 최대 4개)
   assert.deepEqual(names(await runWidget("medium", { claude: p, codex: p, gemini: p, grok: p })), ["Claude", "Codex", "Gemini", "Grok"]);
 });

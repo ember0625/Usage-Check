@@ -15,7 +15,7 @@ const STYLE = `
   --muted: #AFB3BC; --muted2: #A3A7B0; --muted3: #969AA3; --muted4: #878B94;
   --track: #3A3A3C; --shade: #48484A; --ok: #30D158; --warn: #FFD60A; --bad: #FF453A;
   --danger: #E8857A; --danger-text: #F09A8F;
-  --claude: #D97757; --codex: #2DC8A8; --gemini: #8AB4F8;
+  --claude: #D97757; --codex: #2DC8A8; --gemini: #8AB4F8; --antigravity: #4285F4;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); }
@@ -150,6 +150,7 @@ const BRAND_LOGOS = ${JSON.stringify(BRAND_LOGOS)};
 const PROVIDERS = {
   claude: { title: "Claude", color: "var(--claude)", logo: BRAND_LOGOS.claude },
   gemini: { title: "Gemini", color: "var(--gemini)", logo: BRAND_LOGOS.gemini },
+  antigravity: { title: "Antigravity", color: "var(--antigravity)", logo: BRAND_LOGOS.antigravity },
   grok: { title: "Grok", color: "var(--text)", logo: BRAND_LOGOS.grok },
   codex: { title: "Codex", color: "var(--codex)", logo: BRAND_LOGOS.codex },
 };
@@ -250,58 +251,75 @@ function tickResets() {
 // ---- 화면 상태 ----
 // 다시 그려도 입력값·열림 상태가 유지되도록 여기에 보관해요.
 const ui = { raw: {}, confirm: null, refreshing: false, widgetOpen: false, servicesOpen: false, servicesMsg: "" };
-const SERVICES = ["claude", "codex", "gemini", "grok"];
-const flows = { claudeOpen: false, claudeDraft: "", claudeMsg: "", claudeBusy: false, device: {} };
-try { flows.claudeOpen = sessionStorage.getItem("claudeOpen") === "1"; } catch (e) {}
+const SERVICES = ["claude", "codex", "gemini", "grok", "antigravity"];
+const flows = { paste: {}, device: {} };
 
-function setClaudeOpen(v) {
-  flows.claudeOpen = v;
-  try { sessionStorage.setItem("claudeOpen", v ? "1" : "0"); } catch (e) {}
+// ---- Claude·Antigravity 연결 (코드 붙여넣기 방식) ----
+// 새 탭에서 로그인하면 그 페이지에 코드가 나와요. 그 코드를 이 화면에 붙여넣어요.
+
+const PASTE = {
+  claude: {
+    site: "Claude",
+    steps: ["새 탭에서 Claude에 로그인하고 승인하세요.", "화면에 나오는 코드를 복사하세요.", "이 탭으로 돌아와 붙여넣고 '연결 완료'를 누르세요."],
+  },
+  antigravity: {
+    site: "Google",
+    steps: ["새 탭에서 Antigravity에 쓰는 Google 계정으로 로그인하고 허용하세요.", "Antigravity 페이지에 나오는 코드를 복사하세요. (코드가 안 보이면 주소창의 주소 전체를 복사해도 돼요)", "이 탭으로 돌아와 붙여넣고 '연결 완료'를 누르세요."],
+    note: "참고: Antigravity 약관은 이 방식(로그인 토큰을 다른 도구에서 쓰기)을 허용하지 않아요. 조회만 하지만 Antigravity 이용이 정지될 수 있어요.",
+  },
+};
+for (const name of Object.keys(PASTE)) {
+  flows.paste[name] = { open: false, draft: "", msg: "", busy: false };
+  try { flows.paste[name].open = sessionStorage.getItem("pasteOpen:" + name) === "1"; } catch (e) {}
+}
+const anyPaste = (key) => Object.values(flows.paste).some((f) => f[key]);
+
+function setPasteOpen(name, v) {
+  flows.paste[name].open = v;
+  try { sessionStorage.setItem("pasteOpen:" + name, v ? "1" : "0"); } catch (e) {}
 }
 
-// ---- Claude 연결 ----
-
-function claudeLoginUrl() {
-  return (state.claude && state.claude.login_url) || "/claude/login";
+function loginUrl(name) {
+  return (state[name] && state[name].login_url) || "/" + name + "/login";
 }
 
-function claudeButton(label) {
+function pasteButton(name, label) {
   return el("a", {
-    class: "primary-sm", href: claudeLoginUrl(), target: "_blank", rel: "noopener",
-    onclick: () => { setClaudeOpen(true); setTimeout(render, 0); },
+    class: "primary-sm", href: loginUrl(name), target: "_blank", rel: "noopener",
+    onclick: () => { setPasteOpen(name, true); setTimeout(render, 0); },
   }, label);
 }
 
-function claudePanel() {
-  if (!flows.claudeOpen) return null;
+function pastePanel(name) {
+  const f = flows.paste[name];
+  if (!f.open) return null;
   const input = el("textarea", { rows: "3", placeholder: "여기에 코드를 붙여넣기" });
-  input.value = flows.claudeDraft;
-  input.addEventListener("input", () => { flows.claudeDraft = input.value; });
+  input.value = f.draft;
+  input.addEventListener("input", () => { f.draft = input.value; });
   return el("div", { class: "panel" },
-    el("ol", { class: "steps" },
-      el("li", {}, "새 탭에서 Claude에 로그인하고 승인하세요."),
-      el("li", {}, "화면에 나오는 코드를 복사하세요."),
-      el("li", {}, "이 탭으로 돌아와 붙여넣고 '연결 완료'를 누르세요.")),
+    el("ol", { class: "steps" }, PASTE[name].steps.map((t) => el("li", {}, t))),
     input,
-    el("button", { class: "primary", disabled: flows.claudeBusy, onclick: () => finishClaude() }, flows.claudeBusy ? "연결 중…" : "연결 완료"),
-    el("a", { class: "secondary", href: claudeLoginUrl(), target: "_blank", rel: "noopener" }, "로그인 페이지 다시 열기"),
-    flows.claudeMsg ? el("div", { class: "err" }, flows.claudeMsg) : null);
+    el("button", { class: "primary", disabled: f.busy, onclick: () => finishPaste(name) }, f.busy ? "연결 중…" : "연결 완료"),
+    el("a", { class: "secondary", href: loginUrl(name), target: "_blank", rel: "noopener" }, "로그인 페이지 다시 열기"),
+    PASTE[name].note ? el("span", { class: "note" }, PASTE[name].note) : null,
+    f.msg ? el("div", { class: "err" }, f.msg) : null);
 }
 
-async function finishClaude() {
-  const code = flows.claudeDraft.trim();
-  if (!code) { flows.claudeMsg = "코드를 붙여넣어 주세요."; render(); return; }
-  flows.claudeBusy = true; flows.claudeMsg = ""; render();
+async function finishPaste(name) {
+  const f = flows.paste[name];
+  const code = f.draft.trim();
+  if (!code) { f.msg = "코드를 붙여넣어 주세요."; render(); return; }
+  f.busy = true; f.msg = ""; render();
   try {
-    await api("/api/claude/finish", { method: "POST", body: JSON.stringify({ code }) });
-    flows.claudeDraft = "";
-    flows.claudeBusy = false;
-    setClaudeOpen(false);
+    await api("/api/" + name + "/finish", { method: "POST", body: JSON.stringify({ code }) });
+    f.draft = "";
+    f.busy = false;
+    setPasteOpen(name, false);
     await new Promise((r) => setTimeout(r, 1500));
     await load(false);
   } catch (e) {
-    flows.claudeBusy = false;
-    flows.claudeMsg = e.message;
+    f.busy = false;
+    f.msg = e.message;
     render();
   }
 }
@@ -395,12 +413,12 @@ async function resumeDevice(name) {
 }
 
 function connectButton(name, label) {
-  if (name === "claude") return claudeButton(label);
+  if (PASTE[name]) return pasteButton(name, label);
   return el("button", { class: "primary-sm", onclick: () => startDevice(name) }, label);
 }
 
 function connectPanel(name) {
-  return name === "claude" ? claudePanel() : devicePanel(name);
+  return PASTE[name] ? pastePanel(name) : devicePanel(name);
 }
 
 // ---- 카드 ----
@@ -474,10 +492,15 @@ function renderCard(name) {
 
   if (name === "gemini") return renderGeminiCard(card, s);
 
+  if (!s.connected && s.configured === false) {
+    card.append(el("div", { class: "status-row" }, el("span", { class: "status-text" }, "설정 필요")));
+    card.append(el("p", { class: "note" }, "Cloudflare → 이 Worker → Settings → Variables and Secrets에 ANTIGRAVITY_CLIENT_ID와 ANTIGRAVITY_CLIENT_SECRET을 Secret으로 넣으면 연결할 수 있어요. (README의 'Antigravity 연결' 참고)"));
+    return card;
+  }
   if (!s.connected) {
     card.append(el("div", { class: "status-row" },
       el("span", { class: "status-text" }, "연결 안 됨"),
-      connectButton(name, name === "claude" && flows.claudeOpen ? "로그인 열기" : "연결하기")));
+      connectButton(name, PASTE[name] && flows.paste[name].open ? "로그인 열기" : "연결하기")));
     const p = connectPanel(name);
     if (p) card.append(p);
     return card;
@@ -713,10 +736,10 @@ async function logout() {
 $("#refresh").addEventListener("click", () => load(true));
 $("#logout").addEventListener("click", logout);
 // 다른 탭에서 돌아왔을 때 숫자만 새로 받아와요. 입력 중인 코드와 진행 상태는 flows에 남아 있어요.
-document.addEventListener("visibilitychange", () => { if (!document.hidden && !flows.claudeBusy) load(false); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && !anyPaste("busy")) load(false); });
 setInterval(tickResets, 15000);
 // 최신 서버 상태를 읽고, 중계 데이터가 오래됐으면 서버가 조회를 요청해요.
-setInterval(() => { if (!document.hidden && !flows.claudeBusy && !flows.claudeOpen && !Object.keys(flows.device).length) load(false); }, 60000);
+setInterval(() => { if (!document.hidden && !anyPaste("busy") && !anyPaste("open") && !Object.keys(flows.device).length) load(false); }, 60000);
 // 위젯의 새로고침 아이콘은 /?refresh=1로 열려요. 바로 새로 조회하고 주소는 원래대로 돌려놔요.
 const fromWidget = new URLSearchParams(location.search).get("refresh") === "1";
 if (fromWidget) history.replaceState(null, "", "/");
@@ -761,7 +784,7 @@ function shell(body, script = "") {
 </html>`;
 }
 
-const TITLE = `<div class="top-text"><h1>AI 사용량</h1><p class="subtitle">Claude·Codex·Gemini·Grok 사용량</p></div>`;
+const TITLE = `<div class="top-text"><h1>AI 사용량</h1><p class="subtitle">Claude·Codex·Gemini·Grok·Antigravity 사용량</p></div>`;
 
 export function renderPage({ authed, setupMissing }) {
   if (setupMissing) {

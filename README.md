@@ -11,12 +11,24 @@ Claude·Codex·Gemini 앱의 **사용 한도(5시간·주간)를 휴대폰에서
 | **Codex** (ChatGPT 플랜) | Codex 5시간·주간 한도 (CLI·클라우드·IDE 공용). ChatGPT 일반 채팅 한도는 아니에요 |
 | **Gemini 앱** | 앱의 5시간·주간 한도. Google 로그인 쿠키를 GitHub Secret에 별도로 등록해야 해요 |
 | **Grok** | 구독 공용 주간 사용률과 초기화 시각. 대시보드의 Grok 카드에서 아이폰으로 로그인·승인해요. 대시보드와 2×2 위젯에 주간 한도만 표시해요 |
+| **Antigravity** (Google AI Pro/Ultra) | Gemini 모델, Claude·GPT 모델 각각의 5시간·주간 한도. 카드에서 Google 로그인 후 코드를 붙여넣어요. ⚠️ 약관 위반 소지가 있어요 (아래 참고) |
 
 - 15분마다 자동 갱신 (Claude는 Cloudflare, Codex·Gemini는 GitHub Actions가 조회)
 - 사용량에 따라 색이 바뀌어요 (50% 미만 초록, 50% 이상 노랑, 80% 이상 빨강 — iOS 배터리 위젯과 같은 시스템 색)
 - 막대의 색은 실제 사용률을, 바탕의 밝은 음영은 초기화 주기 중 지난 시간의 비율을 보여줘요.
 - 표시할 서비스 고르기: 대시보드 아래 **표시할 서비스**에서 구독을 쉬는 서비스를 끄면 대시보드·위젯에서 숨고 자동 조회도 멈춰요 (연결은 유지)
 - iOS 홈 화면 위젯 (무료 앱 Scriptable)
+
+### Antigravity 연결 (선택, 주의)
+
+1. **처음 한 번:** Cloudflare → 내 Worker → **Settings → Variables and Secrets → Add**에서 **Secret** 타입으로 두 개를 넣어요.
+   - `ANTIGRAVITY_CLIENT_ID`, `ANTIGRAVITY_CLIENT_SECRET`: Antigravity CLI에 들어 있는 공개 로그인 클라이언트 값이에요. 오픈소스 [opencode-antigravity-auth의 constants.ts](https://github.com/NoeFabris/opencode-antigravity-auth/blob/main/src/constants.ts)에 있는 같은 이름의 값과 같아요.
+   - 이 레포에 바로 넣지 않은 이유: GitHub이 이 값을 비밀값으로 보고 공개 레포에 올리는 걸 막아요.
+2. 사이트에 로그인 → Antigravity 카드의 **연결하기** → 새 탭에서 Antigravity에 쓰는 Google 계정으로 로그인·허용 → Antigravity 페이지에 나온 코드를 복사(코드가 안 보이면 주소창 주소 전체) → 대시보드에 붙여넣고 **연결 완료**.
+
+- 대시보드에는 Gemini·Claude/GPT 그룹의 5시간·주간 한도 4개가 모두 나와요. 위젯 칸에는 주기마다 **가장 많이 쓴 쪽**이 나와요.
+- ⚠️ **Antigravity 약관은 Antigravity 로그인 토큰을 공식 프로그램 밖에서 쓰는 것을 금지해요.** 이 대시보드는 사용량을 읽기만 하지만, 위반으로 보면 **Antigravity 이용이 정지**될 수 있어요(Google 계정 전체는 아니고 이의 제기 가능). 위험을 이해한 경우에만 연결하세요.
+- 공식 사용량 API가 아니라 Antigravity 앱이 쓰는 비공개 주소를 조회해서, Google이 바꾸면 갑자기 실패할 수 있어요.
 
 ### Grok 연결
 
@@ -128,7 +140,7 @@ GitHub의 예약 실행이 밀려서 값이 15분 넘게 오래되면, Cloudflar
 
 - 중간·큰 위젯: 서비스마다 한 줄(로고·이름 | 5시간 | 주간)로, 한도별 사용률과 막대, 초기화까지 남은 시간을 보여줘요.
 - 작은 위젯: 배터리 위젯처럼 링 2×2. 바깥 링은 주간, 안쪽 링은 5시간이에요. 주간 값이 없으면 바깥 링은 점선이고, 주간만 제공되는 서비스는 바깥 링 하나만 보여줘요. 위젯을 누르면 새로 조회해요. 오른쪽 위 점은 노랑=오래된 데이터, 빨강=갱신 실패예요.
-- 위젯은 대시보드의 **표시할 서비스** 설정을 따라요. 위젯 편집 → **Parameter**에 `claude,gemini`처럼 적으면 그 설정 대신 적은 서비스만 그 순서로 보여줘요.
+- 위젯은 대시보드의 **표시할 서비스** 설정을 따라요. 작은·중간 위젯은 앞에서부터 최대 4개, 큰 위젯은 5개까지 보여줘요. 위젯 편집 → **Parameter**에 `claude,antigravity`처럼 적으면 그 설정 대신 적은 서비스만 그 순서로 보여줘요.
 - 새로고침 아이콘 ↻을 누르면 Scriptable이 열리면서 바로 새로 조회한 값을 보여줘요.
 - 홈 화면 위젯 자체가 다시 그려지는 시점은 iOS가 정해요.
 
@@ -168,7 +180,7 @@ GitHub의 예약 실행이 밀려서 값이 15분 넘게 오래되면, Cloudflar
 [휴대폰 브라우저 / 위젯]
         │ 비밀번호 로그인
         ▼
-[내 Cloudflare Worker] ── 15분마다 ──▶ Anthropic: Claude 사용량 조회
+[내 Cloudflare Worker] ── 15분마다 ──▶ Anthropic: Claude, x.ai: Grok, Google Cloud Code: Antigravity 사용량 조회
         ▲    │
         │    └─ 저장소(Durable Object): 토큰·사용량 저장, 토큰 갱신은 한 번에 하나씩 처리
         │
@@ -180,6 +192,7 @@ src/index.js    라우팅, 비밀번호 세션, 15분 크론, 중계 API
 src/tokens.js   토큰·사용량 저장소 (Durable Object)
 src/claude.js   Claude 로그인(OAuth, 코드 붙여넣기)과 사용량 조회
 src/codex.js    Codex 로그인(기기 코드)과 토큰 갱신
+src/antigravity.js, src/antigravity-protocol.js   Antigravity 로그인(Google OAuth, 코드 붙여넣기)과 사용량 조회
 src/gemini.js   Gemini 앱 사용량 정규화·중계 입력 검증
 scripts/gemini-relay.mjs   Gemini 앱 조회 중계 (쿠키는 GitHub Secret)
 src/page.js     대시보드 화면

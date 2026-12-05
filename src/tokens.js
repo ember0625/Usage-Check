@@ -11,9 +11,10 @@ import { DurableObject } from "cloudflare:workers";
 import { refreshTokens as refreshClaude } from "./claude.js";
 import { refreshTokens as refreshCodex } from "./codex.js";
 import { refreshTokens as refreshGrok, startDevice, pollDevice, publicDevice } from "./grok-protocol.js";
+import { refreshTokens as refreshAntigravity } from "./antigravity-protocol.js";
 import { AuthExpiredError } from "./util.js";
 
-const REFRESHERS = { claude: refreshClaude, codex: refreshCodex, grok: refreshGrok };
+const REFRESHERS = { claude: refreshClaude, codex: refreshCodex, grok: refreshGrok, antigravity: refreshAntigravity };
 const LEGACY_KV_KEYS = { claude: "claude:tokens", codex: "codex:tokens" };
 // 만료 10분 전부터 미리 갱신해요.
 const REFRESH_MARGIN = 600;
@@ -75,7 +76,7 @@ export class TokenStore extends DurableObject {
     const rejected = force && (!failedAccess || tokens.access_token === failedAccess);
     if (!expiring && !rejected) return { tokens };
     try {
-      const next = await REFRESHERS[name](tokens);
+      const next = await REFRESHERS[name](tokens, this.env);
       await this.ctx.storage.put(name, next);
       await this.note(name, rejected ? "토큰 갱신 (서버가 거부해서)" : "토큰 갱신 (만료 임박)");
       return { tokens: next };

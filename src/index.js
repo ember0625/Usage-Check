@@ -1,6 +1,7 @@
 import * as claude from "./claude.js";
 import * as codex from "./codex.js";
 import * as grok from "./grok.js";
+import * as antigravity from "./antigravity.js";
 import { validateUsage as validateGeminiUsage, ERROR_MESSAGES as GEMINI_ERRORS } from "./gemini.js";
 import { ICON_SVG, renderPage } from "./page.js";
 import { widgetScript } from "./widget.js";
@@ -10,12 +11,14 @@ import { AuthExpiredError, randomToken } from "./util.js";
 // 토큰 저장소 Durable Object (wrangler.toml의 TOKENS 바인딩)
 export { TokenStore } from "./tokens.js";
 
-const PROVIDERS = { claude, codex, grok };
+const PROVIDERS = { claude, codex, grok, antigravity };
+// 붙여넣기로 로그인하는 서비스 (로그인 페이지에 코드가 나와요)
+const PASTE_LOGIN = ["claude", "antigravity"];
 const SESSION_COOKIE = "uc_session";
 const SESSION_TTL = 60 * 60 * 24 * 30;
 
 // 갱신 간격(초). 서비스 쪽에 너무 자주 묻지 않도록 정한 값이에요.
-const WIDGET_MAX_AGE = 600; // 위젯이 다시 그려질 때 Claude·Grok 값이 이보다 오래됐으면 새로 조회
+const WIDGET_MAX_AGE = 600; // 위젯이 다시 그려질 때 Claude·Grok·Antigravity 값이 이보다 오래됐으면 새로 조회
 const RELAY_MAX_AGE = 900; // Codex·Gemini 값이 이보다 오래됐으면 GitHub Actions 중계를 요청
 const RELAY_MIN_GAP = 180; // 중계 요청 사이의 최소 간격
 const LOGIN_TOKEN_KEY = "claudelogin";
@@ -84,13 +87,14 @@ async function handle(request, env, ctx) {
 
   // 로그인 페이지로 바로 보내는 링크. 비동기 처리 없이 열 수 있어서 휴대폰 팝업 차단에 걸리지 않아요.
   // 홈 화면 앱에서 연 링크는 Safari로 넘어가 쿠키가 없을 수 있어서, 1회용 토큰(t)도 받아요.
-  if (pathname === "/claude/login" && request.method === "GET") {
+  const loginRoute = pathname.match(/^\/(claude|antigravity)\/login$/);
+  if (loginRoute && request.method === "GET") {
     const t = url.searchParams.get("t");
     const saved = t ? await stateGet(env, LOGIN_TOKEN_KEY) : null;
     const viaToken = !!saved && saved.exp > now() && (await safeEqual(t, saved.t));
     if (!authed && !viaToken) return Response.redirect(new URL("/", url), 302);
     if (viaToken) await stateSet(env, LOGIN_TOKEN_KEY, null);
-    const { url: target } = await claude.startLogin(env);
+    const { url: target } = await PROVIDERS[loginRoute[1]].startLogin(env);
     return new Response(null, { status: 302, headers: { Location: target, "Cache-Control": "no-store" } });
   }
 
@@ -144,13 +148,13 @@ async function handle(request, env, ctx) {
     });
   }
 
-  const m = pathname.match(/^\/api\/(claude|codex|grok)\/(start|finish|poll|disconnect)$/);
+  const m = pathname.match(/^\/api\/(claude|codex|grok|antigravity)\/(start|finish|poll|disconnect)$/);
   if (m && request.method === "POST") {
     const [, name, action] = m;
     const p = PROVIDERS[name];
     const body = await request.json().catch(() => ({}));
     if (action === "start") return json(await p.startLogin(env));
-    if (action === "finish" && name === "claude") {
+    if (action === "finish" && PASTE_LOGIN.includes(name)) {
       await p.finishLogin(env, body.code);
       ctx.waitUntil(refreshOne(env, name));
       return json({ ok: true });
@@ -214,7 +218,7 @@ async function refreshAll(env, snap) {
 
 // ---- 보여줄 서비스 ----
 const HIDDEN_KEY = "settings:hidden";
-const SERVICES = ["claude", "codex", "gemini", "grok"];
+const SERVICES = ["claude", "codex", "gemini", "grok", "antigravity"];
 
 function cleanHidden(list) {
   return SERVICES.filter((name) => Array.isArray(list) && list.includes(name));
@@ -226,7 +230,7 @@ function hiddenOf(snap) {
 
 // 대시보드·위젯·중계 요청이 쓰는 값을 저장소에 한 번만 물어서 가져와요.
 // 결과: { connected: { claude, codex }, "usage:claude": …, "usage:codex": …, … }
-const SNAPSHOT_KEYS = ["usage:claude", "usage:codex", "usage:gemini", "usage:grok", "dispatch:codex", LOGIN_TOKEN_KEY, "settings:hidden"];
+const SNAPSHOT_KEYS = ["usage:claude", "usage:codex", "usage:gemini", "usage:grok", "usage:antigravity", "dispatch:codex", LOGIN_TOKEN_KEY, "settings:hidden"];
 
 async function snapshot(env) {
   const { connected, state } = await tokenStore(env).overview(SNAPSHOT_KEYS);
@@ -249,8 +253,13 @@ async function overviewFrom(env, snap, { skipLoginToken = false } = {}) {
   }
   const geminiUsage = snap["usage:gemini"];
   out.gemini = { connected: geminiUsage?.configured === true, usage: geminiUsage, relay: true };
-  if (!skipLoginToken && (!out.claude.connected || out.claude.usage?.needs_reconnect)) {
-    out.claude.login_url = `/claude/login?t=${await claudeLoginToken(env, snap[LOGIN_TOKEN_KEY])}`;
+  // Antigravity는 Cloudflare Secret(로그인 클라이언트 값)이 있어야 연결할 수 있어요.
+  out.antigravity.configured = antigravity.isConfigured(env);
+  // 로그인 링크에 붙는 1회용 토큰은 Claude·Antigravity가 같이 써요. (하나를 쓰면 다음 조회 때 새로 만들어요)
+  const needLogin = skipLoginToken ? [] : PASTE_LOGIN.filter((name) => out[name].configured !== false && (!out[name].connected || out[name].usage?.needs_reconnect));
+  if (needLogin.length) {
+    const t = await claudeLoginToken(env, snap[LOGIN_TOKEN_KEY]);
+    for (const name of needLogin) out[name].login_url = `/${name}/login?t=${t}`;
   }
   out.hidden = [...hiddenOf(snap)];
   out.now = now();
@@ -360,13 +369,15 @@ async function widgetData(env, url) {
     const hidden = hiddenOf(snap);
     const refreshClaude = snap.connected.claude && !hidden.has("claude") && (force || age(snap["usage:claude"]) >= WIDGET_MAX_AGE);
     const refreshGrok = snap.connected.grok && !hidden.has("grok") && (force || age(snap["usage:grok"]) >= WIDGET_MAX_AGE);
+    const refreshAgy = snap.connected.antigravity && !hidden.has("antigravity") && (force || age(snap["usage:antigravity"]) >= WIDGET_MAX_AGE);
     const jobs = [];
     if (refreshClaude) jobs.push(refreshOne(env, "claude"));
     if (refreshGrok) jobs.push(refreshOne(env, "grok"));
+    if (refreshAgy) jobs.push(refreshOne(env, "antigravity"));
     jobs.push(refreshRelayIfStale(env, force, snap).then((d) => { relayRefreshing = !!d?.started || d?.reason === "recent"; relayDispatch = d; }));
     await Promise.all(jobs);
     // 새로 조회했거나 중계 요청 시각이 바뀌었을 때만 다시 읽어요.
-    if (refreshClaude || refreshGrok || relayDispatch?.started) snap = await snapshot(env);
+    if (refreshClaude || refreshGrok || refreshAgy || relayDispatch?.started) snap = await snapshot(env);
   }
 
   const all = await overviewFrom(env, snap, { skipLoginToken: true });
@@ -382,6 +393,7 @@ async function widgetData(env, url) {
   return json({
     claude: pick(all.claude),
     grok: pick(all.grok),
+    antigravity: pick(all.antigravity),
     codex: { ...pick(all.codex), refreshing: (relayRefreshing && all.codex.connected) || pending(all.codex), dispatch: relayDispatch },
     gemini: { ...pick(all.gemini), refreshing: (relayRefreshing && all.gemini.connected) || pending(all.gemini), dispatch: all.gemini.connected ? relayDispatch : null },
     hidden: all.hidden,
