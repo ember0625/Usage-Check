@@ -11,7 +11,8 @@ for (const [family, parameter, expected, sample = "standard"] of [
   ["small", "grok", ["Grok"]],
   ["medium", "grok", ["Grok"]],
   ["medium", "", ["Claude", "Codex", "Gemini", "Grok"]],
-  ["large", "", ["Claude", "Codex", "Gemini", "Grok"]],
+  ["large", "", ["Claude", "Codex", "Gemini", "Grok", "Antigravity"]],
+  ["small", "antigravity", ["Antigravity"]],
   ["medium", "claude,gemini", ["Claude", "Gemini"]],
 ]) {
   test(`Scriptable ${family} widget with parameter '${parameter}' and ${sample} data`, async () => {
@@ -38,6 +39,11 @@ for (const [family, parameter, expected, sample = "standard"] of [
       codex: { ...provider, windows: [{ ...weekly, label: "주간" }], fetched_at: now - 10 },
       gemini: { ...provider, fetched_at: now - 20 },
       grok: { ...provider, windows: [{ ...weekly, label: "주간", used_percent: 7 }], fetched_at: now - 5 },
+      // Antigravity는 한도가 넷이라, 위젯 칸에는 주기마다 가장 많이 쓴 쪽(5시간 24, 주간 42)이 나와야 해요.
+      antigravity: { ...provider, fetched_at: now - 40, windows: [
+        { ...five, label: "Gemini 5시간" }, { ...five, label: "Claude·GPT 5시간", used_percent: 10 },
+        { ...weekly, label: "Gemini 주간", used_percent: 30 }, { ...weekly, label: "Claude·GPT 주간" },
+      ] },
     };
     if (sample === "five-hour only") data.gemini.windows = [five];
     if (sample === "zero weekly") data.gemini.windows = [five, { ...weekly, used_percent: 0 }];
@@ -96,7 +102,7 @@ for (const [family, parameter, expected, sample = "standard"] of [
       }
       return;
     }
-    assert.deepEqual(texts.filter((t) => ["Claude", "Codex", "Gemini", "Grok"].includes(t)), expected);
+    assert.deepEqual(texts.filter((t) => ["Claude", "Codex", "Gemini", "Grok", "Antigravity"].includes(t)), expected);
     if (family !== "small") {
       assert.equal(texts.includes("|"), false, "the row layout has no separators");
       // 서비스마다 한 줄. 모든 막대는 같은 폭이라 5시간·주간 칸이 줄마다 같은 위치에 와요.
@@ -104,7 +110,7 @@ for (const [family, parameter, expected, sample = "standard"] of [
       assert.equal(bars.length, expected.reduce((n, name) => n + (name === "Grok" ? 1 : 2), 0));
       assert.equal(new Set(bars.map((node) => node.imageSize.width)).size, 1, "all limit columns share one width");
       for (const node of bars) assert.equal(node.image.bar.fills[0].color, "#3A3A3C");
-      const rows = stacks.filter((st) => st.size?.width && st.texts.some((t) => ["Claude", "Codex", "Gemini", "Grok"].includes(t)));
+      const rows = stacks.filter((st) => st.size?.width && st.texts.some((t) => ["Claude", "Codex", "Gemini", "Grok", "Antigravity"].includes(t)));
       assert.equal(rows.length, expected.length, "one row per provider");
       const latest = Math.max(...expected.map((name) => data[name.toLowerCase()].fetched_at));
       assert.ok(texts.includes("최근 갱신 " + latest * 1000), "uses actual latest timestamp among displayed services, not render time or hidden services");

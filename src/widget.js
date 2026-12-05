@@ -27,6 +27,7 @@ const C = {
   codex: new Color("#2DC8A8"),
   gemini: new Color("#8AB4F8"),
   grok: new Color("#F2F3F5"),
+  antigravity: new Color("#4285F4"),
 };
 
 // 중간·큰 위젯은 서비스마다 한 줄 (로고·이름 | 5시간 | 주간). 작은 위젯은 2×2 링이에요.
@@ -194,13 +195,24 @@ function ringImage(D, rings, alert) {
   return dc.getImage();
 }
 
+// 이름이 "5시간"·"주간"인 한도를 찾아요. Antigravity처럼 "Gemini 주간", "Claude·GPT 주간"이
+// 여럿이면 가장 많이 쓴 쪽을 보여줘요. (먼저 막히는 한도)
+function pickWindow(windows, label) {
+  let best = null;
+  for (const w of windows || []) {
+    const name = shortLabel(w.label);
+    if ((name === label || name.endsWith(" " + label)) && Number.isFinite(w.used_percent) && (!best || w.used_percent > best.used_percent)) best = w;
+  }
+  return best || undefined;
+}
+
 function addRingCell(parent, name, icon, p, D) {
   const cell = parent.addStack();
   cell.size = new Size(D, D);
   cell.layoutHorizontally();
   cell.centerAlignContent();
   const windows = p && p.connected ? p.windows || [] : [];
-  const pick = (label) => windows.find((w) => shortLabel(w.label) === label && Number.isFinite(w.used_percent));
+  const pick = (label) => pickWindow(windows, label);
   const rings = [pick("주간")];
   const fiveHour = name !== "grok" && pick("5시간");
   if (fiveHour) rings.push(fiveHour);
@@ -264,7 +276,8 @@ function addProviderRow(parent, id, title, icon, p, S, width) {
   img.imageSize = new Size(S.icon, S.icon);
   head.addSpacer(Math.round(S.icon * 0.4));
   const name = addText(head, title, Font.boldSystemFont(S.name), C.text);
-  name.minimumScaleFactor = 0.8;
+  // "Antigravity"처럼 긴 이름은 이름 칸에 맞게 줄여요.
+  name.minimumScaleFactor = 0.7;
   const stale = p?.fetched_at && Date.now() / 1000 - p.fetched_at > 2700;
   if (p?.connected && (p.ok === false || stale)) {
     head.addSpacer(3);
@@ -276,7 +289,7 @@ function addProviderRow(parent, id, title, icon, p, S, width) {
   head.addSpacer();
   row.addSpacer(lead);
   const windows = p?.connected ? p.windows || [] : [];
-  const pick = (label) => windows.find((window) => shortLabel(window.label) === label);
+  const pick = (label) => pickWindow(windows, label);
   // Grok에는 5시간 한도가 없어서 그 칸을 비워 둬요.
   addUsageColumn(row, id === "grok" ? null : "5시간", id === "grok" ? null : pick("5시간"), p, S, colWidth);
   row.addSpacer(S.colGap);
@@ -434,12 +447,12 @@ if (MANUAL) {
   const data = await load();
   const family = config.widgetFamily || "medium";
   const icons = Object.fromEntries(Object.keys(LOGOS).map((name) => [name, logo(name)]));
-  const titles = { claude: "Claude", codex: "Codex", gemini: "Gemini", grok: "Grok" };
+  const titles = { claude: "Claude", codex: "Codex", gemini: "Gemini", grok: "Grok", antigravity: "Antigravity" };
   // Parameter에 claude,gemini처럼 적으면 그 서비스만 그 순서로 보여줘요.
   const requested = String(args.widgetParameter || "").toLowerCase().split(",").map((v) => v.trim()).filter((v) => Object.keys(titles).includes(v));
   // Parameter가 없으면 대시보드의 '표시할 서비스'에서 켠 서비스만 보여줘요.
   const hidden = Array.isArray(data.hidden) ? data.hidden : [];
-  const names = [...new Set(requested.length ? requested : Object.keys(titles).filter((name) => !hidden.includes(name)))].slice(0, 4);
+  const names = [...new Set(requested.length ? requested : Object.keys(titles).filter((name) => !hidden.includes(name)))].slice(0, family === "large" ? 5 : 4);
   const S = { ...(SIZES[family] || SIZES.medium) };
   if (family !== "small" && family !== "large" && gridSize(family).width <= 292) {
     Object.assign(S, { padX: 11, name: 9.5, label: 8, pct: 10, icon: 12, timer: 7, colGap: 9 });
