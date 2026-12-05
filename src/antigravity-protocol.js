@@ -78,6 +78,12 @@ function familyOf(name) {
 
 const usedOf = (left) => Math.round(Math.min(100, Math.max(0, (1 - left) * 100)) * 10) / 10;
 
+// 초기화 시각. 1970-01-01처럼 0에 가까운 값은 "아직 안 쓴 한도"라 시각이 없는 것으로 봐요.
+function resetOf(value) {
+  const t = toEpochSeconds(value);
+  return t && t > 86400 ? t : null;
+}
+
 export function sortWindows(windows) {
   const rank = (list, v) => (list.includes(v) ? list.indexOf(v) : list.length);
   return windows.sort((a, b) => {
@@ -108,7 +114,7 @@ export function summaryWindows(raw) {
         id: String(b.bucketId || `${family}-${cadence}`),
         label: `${family} ${cadence}`,
         used_percent: usedOf(left),
-        resets_at: toEpochSeconds(b.resetTime),
+        resets_at: resetOf(b.resetTime),
       });
     }
   }
@@ -124,7 +130,7 @@ function modelWindows(entries) {
     if (/image|embed|autocomplete|tab_|lite/i.test(id)) continue;
     const family = familyOf(id);
     if (!family || left === null || !Number.isFinite(left)) continue;
-    const resetsAt = toEpochSeconds(reset);
+    const resetsAt = resetOf(reset);
     const cadence = resetsAt && resetsAt - now > 6 * 3600 ? "주간" : "5시간";
     const key = family + " " + cadence;
     if (!best[key] || left < best[key].left) best[key] = { id, left, resetsAt };
@@ -146,11 +152,32 @@ export function quotaWindows(raw) {
  */
 export function availableModelWindows(raw) {
   const models = raw?.response?.models ?? raw?.models;
+  // 한도 정보(quotaInfo)는 있는데 남은 비율이 없으면 0%(다 씀)예요. 응답에서 0은 빠져서 와요.
   const entries = Object.entries(models && typeof models === "object" ? models : {}).map(([id, m]) => ({
-    id, left: typeof m?.quotaInfo?.remainingFraction === "number" ? m.quotaInfo.remainingFraction : null, reset: m?.quotaInfo?.resetTime,
+    id,
+    left: !m?.quotaInfo ? null : typeof m.quotaInfo.remainingFraction === "number" ? m.quotaInfo.remainingFraction : 0,
+    reset: m?.quotaInfo?.resetTime,
   }));
   if (entries.length && entries.every((e) => e.left === null || e.left >= 0.999)) return [];
   return modelWindows(entries);
+}
+
+/**
+ * 모델별 한도에서 그룹(Gemini / Claude·GPT)마다 5시간 한도의 초기화 시각을 꺼내요.
+ * 같은 그룹의 모델은 5시간 한도를 같이 쓰니, 6시간 안쪽의 가장 이른 초기화 시각을 써요.
+ */
+export function modelResetTimes(raw) {
+  const models = raw?.response?.models ?? raw?.models;
+  const now = Date.now() / 1000;
+  const out = {};
+  for (const [id, m] of Object.entries(models && typeof models === "object" ? models : {})) {
+    if (/image|embed|autocomplete|tab_|lite/i.test(id)) continue;
+    const family = familyOf(id);
+    const reset = resetOf(m?.quotaInfo?.resetTime);
+    if (!family || !reset || reset <= now || reset - now > 6 * 3600) continue;
+    if (!out[family] || reset < out[family]) out[family] = reset;
+  }
+  return out;
 }
 
 /** 사용량 요약만으로 한도를 꺼내요. (없으면 오류) */

@@ -5,7 +5,9 @@
 // 읽기 전용 조회만 하지만, 위반으로 보면 Antigravity 이용이 정지될 수 있어요. (Google 계정 전체는 아님)
 import { tokenStore } from "./tokens.js";
 import { AuthExpiredError, getJson, pkce, putJson, randomToken, readError, request } from "./util.js";
-import { TOKEN_URL, availableModelWindows, oauthClient, parsePasted, quotaWindows, sortWindows, summaryWindows, tokensFromResponse } from "./antigravity-protocol.js";
+import {
+  TOKEN_URL, availableModelWindows, modelResetTimes, oauthClient, parsePasted, quotaWindows, sortWindows, summaryWindows, tokensFromResponse,
+} from "./antigravity-protocol.js";
 
 export { isConfigured, normalize, parsePasted, refreshTokens } from "./antigravity-protocol.js";
 
@@ -18,13 +20,21 @@ const SCOPES = [
   "https://www.googleapis.com/auth/aicode",
 ];
 const LOAD_URL = "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist";
-const SUMMARY_URL = "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary";
 const QUOTA_URL = "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota";
-const MODELS_URL = "https://cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels";
-// 사용량 엔드포인트는 Antigravity Hub 형식의 User-Agent에만 전체 한도를 알려줘요.
-const USER_AGENT = "antigravity/hub/2.9.1 darwin/arm64";
-// Hub 버전에 따라 Gemini 그룹을 빼고 보내는 경우가 있어서, Gemini가 없으면 최신 Hub 형식으로 한 번 더 물어봐요.
-const NEW_USER_AGENT = "antigravity/hub/2.24.0 (aidev_client; os_type=darwin; arch=arm64; cl=1000335682)";
+// 사용량 요약은 계정·버전에 따라 daily와 prod 중 한쪽만 Gemini 그룹을 주는 경우가 있어서 둘 다 시도해요.
+const HOSTS = ["https://daily-cloudcode-pa.googleapis.com", "https://cloudcode-pa.googleapis.com"];
+// 사용량 엔드포인트는 Antigravity Hub 형식의 User-Agent에만 전체 한도를 알려주고,
+// 2.23.0보다 낮은 버전에는 새 모델(Gemini 그룹)을 빼고 알려줘요.
+const hubAgent = (version, cl) => `antigravity/hub/${version} (aidev_client; os_type=darwin; arch=arm64${cl ? `; cl=${cl}` : ""})`;
+// 빌드 번호(cl)까지 확인된 Hub 버전들 (새 것부터). 새 버전의 빌드 번호를 알게 되면 맨 앞에 추가해요.
+// 출처: router-for-me/CLIProxyAPI internal/misc/antigravity_version.go
+const KNOWN_HUB = [["2.37.0", "1033035865"], ["2.24.0", "1000335682"]];
+// 공식 Hub 업데이트 정보. 더 새 버전이 나오면 빌드 번호 없이 그 버전으로도 시도해요. (6시간마다 확인)
+const MANIFEST_URL = "https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest/latest-arm64-mac.yml";
+const HUB_KEY = "antigravity:hub";
+const HUB_CHECK = 6 * 3600;
+// Gemini 그룹까지 받은 주소·버전 조합을 기억해서, 다음부터는 그것부터 한 번만 물어봐요.
+const ROUTE_KEY = "antigravity:route";
 const METADATA = { ideType: "ANTIGRAVITY", platform: "PLATFORM_UNSPECIFIED", pluginType: "GEMINI" };
 const PENDING_KEY = "antigravity:pending";
 
@@ -80,7 +90,7 @@ export async function disconnect(env) {
   await tokenStore(env).remove("antigravity");
 }
 
-function post(url, accessToken, body, userAgent = USER_AGENT) {
+function post(url, accessToken, body, userAgent = hubAgent(...KNOWN_HUB[0])) {
   return request(url, {
     method: "POST",
     headers: {
@@ -113,29 +123,55 @@ export async function fetchUsage(env) {
     throw new Error("이 Google 계정이 이 로그인 방식을 받아주지 않아요 (GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT)");
   }
 
-  // 사용량 요약 → 모델별 한도 → 사용 가능한 모델 순서로 물어봐요. 계정·요금제마다 숫자를 주는 곳이 달라요.
   const body = project ? { project } : {};
   const raw = { account: { project_found: !!project, plan: planOf(account) ?? null,
-    ineligible: (account.ineligibleTiers || []).map((t) => t?.reasonCode).filter(Boolean) } };
-  const ask = async (name, url, userAgent) => {
+    ineligible: (account.ineligibleTiers || []).map((t) => t?.reasonCode).filter(Boolean) }, tries: [] };
+  const ask = async (url, userAgent) => {
     const r = await post(url, tokens.access_token, body, userAgent);
     if (r.status === 401) throw new AuthExpiredError(`사용량 조회 거부: ${await readError(r)}`);
-    raw[name] = r.ok ? await r.json().catch(() => "(JSON 아님)") : (await readError(r)).slice(0, 300);
-    return r.ok ? raw[name] : null;
+    return r.ok ? await r.json().catch(() => "(JSON 아님)") : (await readError(r)).slice(0, 300);
   };
   const hasGemini = (list) => list.some((w) => w.label.startsWith("Gemini "));
-  let windows = summaryWindows(await ask("summary", SUMMARY_URL));
-  // Gemini 그룹이 빠져 있으면: 최신 Hub 형식으로 요약을 다시 → 모델별 한도 → 사용 가능한 모델 순서로 Gemini만 채워요.
+
+  // 1) 사용량 요약: 기억한 조합 → (확인된 최신 Hub, 공식 최신 Hub, 이전 Hub) × (daily, prod) 순서로, Gemini가 나올 때까지.
+  const saved = await store.getOne(ROUTE_KEY);
+  const routes = [];
+  const addRoute = (host, ua) => { if (host && ua && !routes.some((r) => r.host === host && r.ua === ua)) routes.push({ host, ua }); };
+  if (saved) addRoute(saved.host, saved.ua);
+  for (const ua of await hubAgents(store)) for (const host of HOSTS) addRoute(host, ua);
+  let best = null;
+  for (const route of routes) {
+    const reply = await ask(`${route.host}/v1internal:retrieveUserQuotaSummary`, route.ua);
+    const found = summaryWindows(reply);
+    raw.tries.push({ host: route.host.replace("https://", ""), ua: route.ua, groups: groupNames(reply) });
+    if (!best || found.length > best.windows.length || (hasGemini(found) && !hasGemini(best.windows))) best = { route, windows: found, reply };
+    if (hasGemini(found)) break;
+  }
+  raw.summary = best.reply;
+  if (hasGemini(best.windows) && (saved?.host !== best.route.host || saved?.ua !== best.route.ua)) {
+    await store.setState(ROUTE_KEY, best.route);
+  }
+  let windows = best.windows;
+  const { host, ua } = best.route;
+
+  // 2) 그래도 Gemini가 없으면 모델별 한도에서 Gemini만 채워요.
+  let models;
+  const getModels = async () => (models ??= raw.models = await ask(`${host}/v1internal:fetchAvailableModels`, ua));
   if (!hasGemini(windows)) {
-    const retry = summaryWindows(await ask("summary_new_hub", SUMMARY_URL, NEW_USER_AGENT));
-    if (hasGemini(retry)) windows = retry;
+    raw.quota = await ask(QUOTA_URL, ua);
+    for (const found of [quotaWindows(raw.quota), availableModelWindows(await getModels())]) {
+      if (hasGemini(windows) && windows.length) break;
+      windows = [...windows, ...(windows.length ? found.filter((w) => w.label.startsWith("Gemini ")) : found)];
+    }
   }
-  for (const [name, url, parse] of [["quota", QUOTA_URL, quotaWindows], ["models", MODELS_URL, availableModelWindows]]) {
-    if (hasGemini(windows) && windows.length) break;
-    const found = parse(await ask(name, url));
-    const extra = windows.length ? found.filter((w) => w.label.startsWith("Gemini ")) : found;
-    windows = [...windows, ...extra];
+
+  // 3) 요약에 초기화 시각이 없는 5시간 한도는 모델별 한도의 초기화 시각으로 채워요. (주간은 알 수 없어요)
+  if (windows.some((w) => !w.resets_at && w.label.endsWith(" 5시간"))) {
+    const resets = modelResetTimes(await getModels());
+    windows = windows.map((w) => (!w.resets_at && w.label.endsWith(" 5시간") && resets[w.label.split(" ")[0]]
+      ? { ...w, resets_at: resets[w.label.split(" ")[0]] } : w));
   }
+
   windows = sortWindows(windows);
   if (!windows.length) {
     const err = new Error("사용량 조회 실패: 응답에 한도 숫자가 없어요. 카드의 '원본 응답'을 열어 보여주세요.");
@@ -144,6 +180,42 @@ export async function fetchUsage(env) {
     throw err;
   }
   return { windows, raw, plan: planOf(account) };
+}
+
+function groupNames(reply) {
+  const groups = reply?.response?.groups ?? reply?.groups;
+  return Array.isArray(groups) ? groups.map((g) => g?.displayName || "?") : String(reply).slice(0, 120);
+}
+
+/** 시도할 Hub User-Agent들. 공식 최신 버전이 확인된 버전보다 새로우면 그것도 넣어요. */
+async function hubAgents(store) {
+  const [known, older] = KNOWN_HUB;
+  const list = [hubAgent(...known)];
+  const latest = await latestHubVersion(store);
+  if (latest && newerVersion(latest, known[0])) list.push(hubAgent(latest));
+  list.push(hubAgent(...older));
+  return list;
+}
+
+async function latestHubVersion(store) {
+  const now = Math.floor(Date.now() / 1000);
+  const saved = await store.getOne(HUB_KEY);
+  if (saved && now - saved.checked_at < HUB_CHECK) return saved.version;
+  let version = saved?.version || null;
+  try {
+    const res = await request(MANIFEST_URL, {}, 10000);
+    const m = res.ok ? (await res.text()).match(/^version:\s*(\d+\.\d+\.\d+)\s*$/m) : null;
+    if (m) version = m[1];
+  } catch {}
+  // 실패해도 6시간 동안은 다시 묻지 않아요.
+  await store.setState(HUB_KEY, { version, checked_at: now });
+  return version;
+}
+
+function newerVersion(a, b) {
+  const pa = a.split(".").map(Number), pb = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
+  return false;
 }
 
 function projectOf(account) {
