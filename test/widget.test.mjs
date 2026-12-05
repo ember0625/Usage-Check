@@ -175,3 +175,17 @@ test("large widget keeps elapsed shading, usage colors and reset times without f
   assert.ok(texts.some((text) => /^2시간 \d+분$/.test(text)), "the five-hour reset countdown remains visible");
   assert.ok(!texts.some((text) => /소진|여유/.test(text)), "neither a forecast nor a pace verdict is shown");
 });
+
+test("the color follows the rounded number that is shown (49.6% shows as 50% and is yellow)", async () => {
+  const { renderPage } = await import("../src/page.js");
+  const html = renderPage({ authed: true });
+  const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join("\n");
+  const levelColor = new Function(script.match(/function levelColor\(p\) \{[\s\S]*?\n\}/)[0] + "; return levelColor;")();
+  assert.equal(levelColor(49.6), "var(--warn)");
+  assert.equal(levelColor(49.4), "var(--ok)");
+  assert.equal(levelColor(79.5), "var(--bad)");
+  const widgetFn = widgetScript("https://x.test", "k").match(/function levelColor\(p\) \{[\s\S]*?\n\}/)[0];
+  const C = { ok: "ok", warn: "warn", bad: "bad" };
+  const wl = new Function("C", widgetFn + "; return levelColor;")(C);
+  assert.deepEqual([wl(49.6), wl(49.4), wl(79.5)], ["warn", "ok", "bad"]);
+});
