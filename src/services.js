@@ -9,13 +9,15 @@
 // relay  GitHub Actions 중계로 조회해요. (Codex는 RELAY_SECRET이 있을 때만, Gemini는 항상)
 //        중계가 아닌 서비스는 Cloudflare가 직접 조회해요.
 // weeklyOnly  5시간 한도 없이 주간 한도만 있어요. 위젯에서 5시간 칸을 비워 둬요.
+// widgetGroup 한도 그룹이 여럿인 서비스에서 위젯에 보여줄 그룹이에요. (대시보드에는 모두 나와요)
 // color  로고를 못 불러올 때 대신 보여줄 점 색이에요.
 export const SERVICES = [
   { id: "claude", title: "Claude", color: "#D97757", login: "paste" },
   { id: "codex", title: "Codex", color: "#2DC8A8", login: "device", relay: true },
   { id: "gemini", title: "Gemini", color: "#8AB4F8", login: "secret", relay: true },
   { id: "grok", title: "Grok", color: "#F2F3F5", login: "device", weeklyOnly: true },
-  { id: "antigravity", title: "Antigravity", color: "#4285F4", login: "paste" },
+  // Antigravity는 Gemini와 Claude·GPT 한도가 따로 있어요. 위젯에는 Gemini만 보여줘요.
+  { id: "antigravity", title: "Antigravity", color: "#4285F4", login: "paste", widgetGroup: "Gemini" },
 ];
 
 export const SERVICE_IDS = SERVICES.map((s) => s.id);

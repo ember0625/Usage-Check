@@ -39,7 +39,7 @@ for (const [family, parameter, expected, sample = "standard"] of [
       codex: { ...provider, windows: [{ ...weekly, label: "주간" }], fetched_at: now - 10 },
       gemini: { ...provider, fetched_at: now - 20 },
       grok: { ...provider, windows: [{ ...weekly, label: "주간", used_percent: 7 }], fetched_at: now - 5 },
-      // Antigravity는 한도가 넷이라, 위젯 칸에는 주기마다 가장 많이 쓴 쪽(5시간 24, 주간 42)이 나와야 해요.
+      // Antigravity는 한도가 넷인데, 위젯에는 Gemini 그룹(5시간 24, 주간 30)만 나와야 해요. Claude·GPT(10, 42)는 아니에요.
       antigravity: { ...provider, fetched_at: now - 40, windows: [
         { ...five, label: "Gemini 5시간" }, { ...five, label: "Claude·GPT 5시간", used_percent: 10 },
         { ...weekly, label: "Gemini 주간", used_percent: 30 }, { ...weekly, label: "Claude·GPT 주간" },
@@ -122,6 +122,11 @@ for (const [family, parameter, expected, sample = "standard"] of [
         const end = texts.findIndex((t, i) => i > start && expected.includes(t));
         const row = texts.slice(start, end < 0 ? undefined : end);
         if (name === "Grok") { assert.ok(!row.includes("5시간")); assert.ok(row.includes("7")); continue; }
+        if (name === "Antigravity") {
+          assert.ok(row.includes("24") && row.includes("30"), "Gemini group only");
+          assert.ok(!row.includes("42") && !row.includes("10"), "Claude·GPT group is not shown in the widget");
+          continue;
+        }
         assert.ok(row.indexOf("5시간") < row.indexOf("주간"), "five-hour and weekly columns stay in the requested order");
         assert.ok(row.includes("42"));
         if (name === "Codex") {

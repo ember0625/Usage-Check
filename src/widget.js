@@ -26,8 +26,10 @@ const C = {
   bad: new Color("#FF453A"),     // systemRed
 };
 
-// 서비스 목록 (services.js에서 와요). relay: GitHub Actions 중계, weeklyOnly: 주간 한도만 있음
-const SERVICES = ${JSON.stringify(SERVICES.map(({ id, title, relay, weeklyOnly }) => ({ id, title, relay: !!relay, weeklyOnly: !!weeklyOnly })))};
+// 서비스 목록 (services.js에서 와요). relay: GitHub Actions 중계, weeklyOnly: 주간 한도만 있음,
+// widgetGroup: 위젯에 보여줄 한도 그룹 (예: Antigravity는 "Gemini 5시간"·"Gemini 주간"만)
+const SERVICES = ${JSON.stringify(SERVICES.map(({ id, title, relay, weeklyOnly, widgetGroup }) => ({ id, title, relay: !!relay, weeklyOnly: !!weeklyOnly, widgetGroup: widgetGroup || null })))};
+const WIDGET_GROUP = Object.fromEntries(SERVICES.map((s) => [s.id, s.widgetGroup]));
 const TITLES = Object.fromEntries(SERVICES.map((s) => [s.id, s.title]));
 const WEEKLY_ONLY = SERVICES.filter((s) => s.weeklyOnly).map((s) => s.id);
 const RELAY = SERVICES.filter((s) => s.relay).map((s) => s.id);
@@ -211,22 +213,25 @@ function ringImage(D, rings, alert) {
 
 // 이름이 "5시간"·"주간"인 한도를 찾아요. Antigravity처럼 "Gemini 주간", "Claude·GPT 주간"이
 // 여럿이면 가장 많이 쓴 쪽을 보여줘요. (먼저 막히는 한도)
-function pickWindow(windows, label) {
+// group이 있으면(Antigravity의 "Gemini") 그 그룹의 한도만 봐요.
+function pickWindow(windows, label, group) {
   let best = null;
   for (const w of windows || []) {
     const name = shortLabel(w.label);
-    if ((name === label || name.endsWith(" " + label)) && Number.isFinite(w.used_percent) && (!best || w.used_percent > best.used_percent)) best = w;
+    const match = group ? name === group + " " + label : name === label || name.endsWith(" " + label);
+    if (match && Number.isFinite(w.used_percent) && (!best || w.used_percent > best.used_percent)) best = w;
   }
   return best || undefined;
 }
 
 function addRingCell(parent, name, icon, p, D) {
+  const group = WIDGET_GROUP[name];
   const cell = parent.addStack();
   cell.size = new Size(D, D);
   cell.layoutHorizontally();
   cell.centerAlignContent();
   const windows = p && p.connected ? p.windows || [] : [];
-  const pick = (label) => pickWindow(windows, label);
+  const pick = (label) => pickWindow(windows, label, group);
   const rings = [pick("주간")];
   const fiveHour = !WEEKLY_ONLY.includes(name) && pick("5시간");
   if (fiveHour) rings.push(fiveHour);
@@ -275,6 +280,7 @@ function addUsageColumn(parent, label, w, p, S, width) {
 
 // 서비스 한 줄: 로고·이름 | 5시간 | 주간
 function addProviderRow(parent, id, title, icon, p, S, width) {
+  const group = WIDGET_GROUP[id];
   const row = parent.addStack();
   row.layoutHorizontally();
   row.centerAlignContent();
@@ -303,7 +309,7 @@ function addProviderRow(parent, id, title, icon, p, S, width) {
   head.addSpacer();
   row.addSpacer(lead);
   const windows = p?.connected ? p.windows || [] : [];
-  const pick = (label) => pickWindow(windows, label);
+  const pick = (label) => pickWindow(windows, label, group);
   // 주간 한도만 있는 서비스(Grok)는 5시간 칸을 비워 둬요.
   const weeklyOnly = WEEKLY_ONLY.includes(id);
   addUsageColumn(row, weeklyOnly ? null : "5시간", weeklyOnly ? null : pick("5시간"), p, S, colWidth);
