@@ -39,8 +39,8 @@ const MANIFEST = JSON.stringify({
   short_name: "사용량",
   start_url: "/",
   display: "standalone",
-  background_color: "#1B1D20",
-  theme_color: "#1B1D20",
+  background_color: "#111113",
+  theme_color: "#111113",
   icons: [
     {
       src: "data:image/svg+xml," + encodeURIComponent(ICON_SVG),
