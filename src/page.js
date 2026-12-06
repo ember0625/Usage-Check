@@ -151,6 +151,7 @@ textarea:focus, input:not([type="checkbox"]):focus { border-color: var(--accent)
 .toggle-list { display: flex; flex-direction: column; }
 .toggle-row { display: flex; align-items: center; gap: 10px; min-height: 52px; }
 .toggle-row + .toggle-row { border-top: 1px solid var(--line-faint); }
+.toggle-row .logo, .toggle-row .toggle-name { transition: opacity .25s ease; }
 .toggle-row.off .logo, .toggle-row.off .toggle-name { opacity: .4; }
 .slot { width: 18px; flex: none; text-align: center; font-size: 13px; font-weight: 600; color: var(--text-faint); }
 .toggle-name { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; color: var(--text-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -161,17 +162,23 @@ textarea:focus, input:not([type="checkbox"]):focus { border-color: var(--accent)
 .order-btn:hover { background: var(--ink-3); color: var(--text-strong); }
 .order-btn:active { background: var(--ink-4); }
 .order-btn:disabled { opacity: .25; }
-/* iOS 설정 앱 같은 켜기/끄기 스위치 (기본 체크박스는 아이폰에서 검은 네모로 보여요) */
+/* iOS 설정 앱 같은 켜기/끄기 스위치 (기본 체크박스는 아이폰에서 검은 네모로 보여요)
+   동그라미는 살짝 튕기듯 미끄러지고, 누르고 있는 동안은 옆으로 늘어나요. (아이폰 스위치와 같은 동작) */
 .switch {
   -webkit-appearance: none; appearance: none; position: relative; flex: none; margin: 0 0 0 4px; padding: 0; border: 0;
-  width: 51px; height: 31px; min-height: 0; border-radius: 999px; background: var(--track); cursor: pointer; transition: background .2s;
+  width: 51px; height: 31px; min-height: 0; border-radius: 999px; background: var(--track); cursor: pointer;
+  transition: background-color .3s ease; -webkit-tap-highlight-color: transparent;
 }
 .switch::before {
-  content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%;
-  background: #fff; box-shadow: 0 2px 4px rgba(0,0,0,.35); transition: transform .2s;
+  content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 999px;
+  background: #fff; box-shadow: 0 3px 8px rgba(0,0,0,.15), 0 3px 1px rgba(0,0,0,.06);
+  transition: transform .35s cubic-bezier(.3,1.3,.5,1), width .2s ease;
 }
 .switch:checked { background: var(--ok); }
 .switch:checked::before { transform: translateX(20px); }
+.switch:active::before { width: 33px; }
+.switch:checked:active::before { transform: translateX(14px); }
+@media (prefers-reduced-motion: reduce) { .switch, .switch::before, .toggle-row .logo, .toggle-row .toggle-name { transition: none; } }
 .widget-head { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; padding: 0; color: inherit; text-align: left; }
 .widget-head .tri { color: var(--text-faint); }
 
@@ -626,7 +633,7 @@ function renderServicesCard() {
       el("button", { class: "order-btn", disabled: i === 0, "aria-label": title + " 위로", onclick: () => moveService(name, -1) }, "↑"),
       el("button", { class: "order-btn", disabled: i === order.length - 1, "aria-label": title + " 아래로", onclick: () => moveService(name, 1) }, "↓"),
       el("input", { type: "checkbox", role: "switch", class: "switch", checked: on, "aria-label": title + " 표시",
-        onchange: (e) => setHidden(name, !e.target.checked) }));
+        onchange: (e) => setHidden(name, !e.target.checked, e.target) }));
   }));
   card.append(el("div", { class: "panel" }, list,
     el("span", { class: ui.servicesMsg ? "err" : "note" }, ui.servicesMsg ||
@@ -665,7 +672,14 @@ async function saveSettings(change, undo) {
   }
 }
 
-async function setHidden(name, hide) {
+// 스위치가 끝까지 움직인 뒤에 화면을 다시 그려요. 바로 다시 그리면 새 스위치로 바뀌어서 움직임이 안 보여요.
+const SWITCH_MS = 320;
+
+async function setHidden(name, hide, input) {
+  if (input) {
+    input.closest(".toggle-row")?.classList.toggle("off", hide);
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) await new Promise((r) => setTimeout(r, SWITCH_MS));
+  }
   const before = state.hidden || [];
   const next = SERVICES.filter((n) => (n === name ? hide : before.includes(n)));
   state.hidden = next;
