@@ -134,11 +134,12 @@ pre.raw {
 .panel { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 12px; animation: fadein .18s ease-out; }
 .steps { margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.55; color: var(--text-body); }
 .steps li + li { margin-top: 4px; }
-textarea, input {
+/* 글자 입력칸만. 스위치(체크박스)는 빼요: 최소 높이가 걸리면 스위치가 세로로 늘어나요. */
+textarea, input:not([type="checkbox"]) {
   width: 100%; min-height: 44px; font: inherit; font-size: 16px; padding: 12px 14px; border-radius: 8px;
   border: 1px solid var(--line); background: var(--surface); color: var(--text-strong); outline: none;
 }
-textarea:focus, input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+textarea:focus, input:not([type="checkbox"]):focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .code {
   font: 600 28px/1.2 var(--mono); letter-spacing: .12em; text-align: center; color: var(--text-strong);
   padding: 14px; background: var(--well); border-radius: 8px; user-select: all;
@@ -162,8 +163,8 @@ textarea:focus, input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px
 .order-btn:disabled { opacity: .25; }
 /* iOS 설정 앱 같은 켜기/끄기 스위치 (기본 체크박스는 아이폰에서 검은 네모로 보여요) */
 .switch {
-  -webkit-appearance: none; appearance: none; position: relative; flex: none; margin: 0 0 0 4px;
-  width: 51px; height: 31px; border-radius: 999px; background: var(--track); cursor: pointer; transition: background .2s;
+  -webkit-appearance: none; appearance: none; position: relative; flex: none; margin: 0 0 0 4px; padding: 0; border: 0;
+  width: 51px; height: 31px; min-height: 0; border-radius: 999px; background: var(--track); cursor: pointer; transition: background .2s;
 }
 .switch::before {
   content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%;
