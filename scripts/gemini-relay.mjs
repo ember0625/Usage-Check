@@ -31,7 +31,11 @@ function withShape(err, shape) { err.shape = shape; return err; }
 // 키 이름, 자료형, 숫자·대문자 상태 코드만 남겨요.
 export function describeShape(text) {
   const safeKey = (k) => (/^[A-Za-z_][A-Za-z0-9_]{0,40}$/.test(k) ? k : "?");
-  const code = (v) => (typeof v === "number" || (typeof v === "string" && /^[A-Z0-9_]{1,40}$/.test(v)) ? v : typeof v);
+  const code = (v, depth = 0) => {
+    if (typeof v === "number" || (typeof v === "string" && /^[A-Za-z0-9_.]{1,60}$/.test(v) && !v.includes("@"))) return v;
+    if (v && typeof v === "object" && !Array.isArray(v) && depth < 2) return Object.fromEntries(Object.entries(v).slice(0, 8).map(([k, x]) => [safeKey(k), code(x, depth + 1)]));
+    return v === null ? "null" : typeof v;
+  };
   const kind = (v) => (v === null ? "null" : Array.isArray(v) ? "array" : typeof v);
   let parsed;
   try { parsed = JSON.parse(text.trim().replace(/^\)\]\}'\s*/, "")); }
@@ -42,6 +46,7 @@ export function describeShape(text) {
     const viewer = r.data?.viewer;
     return {
       keys: Object.keys(r).map(safeKey),
+      path: Array.isArray(r.path) ? r.path.map((x) => (typeof x === "number" ? x : safeKey(String(x)))) : undefined,
       dataKeys: r.data && typeof r.data === "object" ? Object.keys(r.data).map(safeKey) : kind(r.data),
       viewer: kind(viewer),
       rpcs: viewer?.rpcs && typeof viewer.rpcs === "object" ? Object.fromEntries(Object.entries(viewer.rpcs).map(([k, v]) => [safeKey(k), kind(v)])) : kind(viewer?.rpcs),
