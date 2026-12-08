@@ -41,7 +41,17 @@ export function describeShape(text) {
   try { parsed = JSON.parse(text.trim().replace(/^\)\]\}'\s*/, "")); }
   catch { return { length: text.length, json: false }; }
   if (!Array.isArray(parsed)) return { json: true, top: kind(parsed), keys: parsed && typeof parsed === "object" ? Object.keys(parsed).map(safeKey) : [] };
-  return { json: true, items: parsed.slice(0, 5).map((r) => {
+  const infos = [];
+  const walk = (node, depth = 0) => {
+    if (!node || typeof node !== "object" || depth > 10) return;
+    for (const [k, v] of Object.entries(node)) {
+      if (k === "getUsageInfo" && v && typeof v === "object" && !Array.isArray(v)) infos.push(v); else walk(v, depth + 1);
+    }
+  };
+  walk(parsed);
+  return { json: true, usageInfo: infos.slice(0, 4).map((i) => ({ keys: Object.keys(i).map(safeKey),
+    pools: Array.isArray(i.pools) ? i.pools.slice(0, 8).map((p) => ({ type: code(p?.poolType), keys: p && typeof p === "object" ? Object.keys(p).map(safeKey) : kind(p) })) : kind(i.pools) })),
+  items: parsed.slice(0, 5).map((r) => {
     if (!r || typeof r !== "object") return kind(r);
     const viewer = r.data?.viewer;
     return {

@@ -157,3 +157,29 @@ test("persistent failures stop at two attempts; auth and rate limits are not ret
     assert.equal(calls, attempts);
   }
 });
+
+test("2026-12 query shape: usage info nested under if_can_see_usage_limits, split into streamed chunks", () => {
+  const pools = [
+    { poolType: "GXU_FIVE_HOURLY", percentageUsed: 0.25, gxu: { windowRefreshesAt: "2026-12-08T12:00:00Z" } },
+    { poolType: "GXU_WEEKLY", percentageUsed: 0.5 },
+  ];
+  const text = ")]}'\n" + JSON.stringify([
+    { data: { viewer: { if_can_see_usage_limits: { rpcs: { getUsageInfo: { pools } }, if_extra_usage_enabled: { rpcs: { getUsageInfo: { pools: [{ poolType: "GXU_FIVE_HOURLY" }] } } } } } }, path: [] },
+    { data: { __typename: "X", getG1Interventions: { private: "x" } }, path: ["viewer", "if_can_see_g1_interventions"] },
+  ]);
+  const usage = normalize(text);
+  assert.deepEqual(usage.windows.map((w) => [w.id, w.used_percent]), [["GXU_FIVE_HOURLY", 25], ["GXU_WEEKLY", 50]]);
+  assert.equal(JSON.stringify(usage).includes("private"), false);
+  const url = new URL(usageUrl());
+  assert.equal(url.searchParams.get("query_signature"), "2/5lDNmBrHIZkSoin7wYb4bP/STTnKMgWgTsrorauoKeg=");
+  assert.equal(JSON.parse(url.searchParams.get("variables")).includeUsageLimits, true);
+});
+
+test("2026-12 query shape: permission denied on getUsageInfo means expired login; a stale query is a schema error", () => {
+  const denied = JSON.stringify([{ data: { viewer: {} }, path: [], errors: [
+    { message: "The caller does not have permission", path: ["viewer", "if_can_see_usage_limits", "rpcs", "getUsageInfo"], extensions: { status: { code: 7 } } },
+  ] }]);
+  assert.throws(() => normalize(denied), isCode("auth"));
+  const stale = JSON.stringify([{ data: null, path: [], errors: [{ message: "field does not exist: ViewerRpcs.getUserStatus", extensions: { status: { code: 3 } } }] }]);
+  assert.throws(() => normalize(stale), isCode("schema"));
+});

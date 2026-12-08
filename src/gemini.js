@@ -1,7 +1,10 @@
 // Gemini 앱의 웹 사용량. Gemini API/CLI 한도와는 별개예요.
 // 조회 규격 참고: https://github.com/steipete/CodexBar/blob/main/docs/gemini.md
 // Google의 비공식 persisted query라 서명이 바뀌면 갱신해야 해요.
-export const QUERY_SIGNATURE = "2/dWbCvkVB0X16r9NPnxifeOAAqdCqMf0xeWvau9yPy7g=";
+// 2026-12-08: Google이 스키마를 바꿔 옛 서명(2/dWbCvkVB…)이 "field does not exist" 오류를 내요.
+// 새 서명은 공개 스크립트 www.gstatic.com/bg3/boq-bard-web/islands/assets/ 의 usage-*.js →
+// shared-*.js 안 UsagePageQuery(params.id)에서 찾았어요. 변수도 웹과 같게 보내요.
+export const QUERY_SIGNATURE = "2/5lDNmBrHIZkSoin7wYb4bP/STTnKMgWgTsrorauoKeg=";
 export const ERROR_MESSAGES = {
   not_configured: "GitHub Actions Secret에 GEMINI_COOKIE를 등록하고 중계를 한 번 실행해 주세요.",
   auth: "Google 로그인이 만료됐거나 요청이 거부됐어요. Gemini 사용량 페이지를 확인하고 GEMINI_COOKIE를 갱신해 주세요.",
@@ -21,27 +24,45 @@ export class GeminiError extends Error {
 
 export function usageUrl(signature = QUERY_SIGNATURE) {
   const variables = JSON.stringify({
-    g1Request: { entrypoints: ["GEMINI_USAGE_SETTINGS_UPGRADE_BANNER"] },
-    workspaceRequest: { recommendationsForSurfaceRequests: [] },
+    includeUsageLimits: true,
+    g1Request: { entrypoints: ["GEMINI_USAGE_SETTINGS_UPGRADE_BANNER", "GEMINI_USAGE_SETTINGS_AI_CREDITS_UPSELL_CARD", "GEMINI_USAGE_SETTINGS_UPGRADE_AND_CREDITS_BANNER"] },
+    workspaceRequest: { recommendationsForSurfaceRequests: [{ recommendationSurface: { rpOnramp: "GEMINI_CHAT_USAGE_LIMITS_UPSELL", version: "1" }, maxRecommendationCount: 1 }] },
   });
   // Scriptable의 JavaScriptCore에도 재사용할 수 있게 브라우저 URL 전역에 의존하지 않아요.
   return "https://gemini.google.com/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery" +
     "?query_signature=" + encodeURIComponent(signature) + "&variables=" + encodeURIComponent(variables);
 }
 
+// 응답 안 어디에 있든 getUsageInfo 객체를 모아요.
+// 예전: data.viewer.rpcs.getUsageInfo / 지금: data.viewer.if_can_see_usage_limits.rpcs.getUsageInfo
+function usageInfos(node, out = [], depth = 0) {
+  if (!node || typeof node !== "object" || depth > 10) return out;
+  if (Array.isArray(node)) { for (const item of node) usageInfos(item, out, depth + 1); return out; }
+  for (const [key, value] of Object.entries(node)) {
+    if (key === "getUsageInfo" && value && typeof value === "object" && !Array.isArray(value)) out.push(value);
+    else usageInfos(value, out, depth + 1);
+  }
+  return out;
+}
+
 export function normalize(text) {
   let results;
   try { results = JSON.parse(text.trim().replace(/^\)\]\}'\s*/, "")); }
   catch { throw new GeminiError("schema"); }
+  if (results && !Array.isArray(results)) results = [results];
   if (!Array.isArray(results)) throw new GeminiError("schema");
-  const result = results.find((r) => r?.data && Object.hasOwn(r.data, "viewer"));
-  if (!result) throw new GeminiError("schema");
-  if (result.data.viewer === null) throw new GeminiError("auth");
-  const pools = result.data.viewer?.rpcs?.getUsageInfo?.pools;
-  if (!Array.isArray(pools)) throw new GeminiError("schema");
+  if (results.some((r) => r?.data && Object.hasOwn(r.data, "viewer") && r.data.viewer === null)) throw new GeminiError("auth");
+  const pools = results.flatMap((r) => usageInfos(r?.data)).flatMap((info) => (Array.isArray(info.pools) ? info.pools : []));
+  if (!pools.length) {
+    // 사용량 조회가 권한 거부(7)·미인증(16)이면 로그인 만료로 봐요. (로그아웃된 쿠키가 이렇게 와요)
+    const denied = results.some((r) => Array.isArray(r?.errors) && r.errors.some((e) =>
+      [7, 16].includes(e?.extensions?.status?.code) && Array.isArray(e.path) && e.path.includes("getUsageInfo")));
+    throw new GeminiError(denied ? "auth" : "schema");
+  }
   const windows = [];
   for (const [id, label] of [["GXU_FIVE_HOURLY", "5시간"], ["GXU_WEEKLY", "주간"]]) {
-    const pool = pools.find((p) => p?.poolType === id);
+    // getUsageInfo가 여러 번 올 수 있어서(추가 사용량 분기 등) 값이 있는 쪽을 먼저 써요.
+    const pool = pools.find((p) => p?.poolType === id && typeof p.percentageUsed === "number") || pools.find((p) => p?.poolType === id);
     const value = pool?.percentageUsed;
     // 누락된 한도를 0%로 만들지 않아요. 실제 0은 유효해요.
     if (typeof value !== "number" || !Number.isFinite(value) || value < 0) continue;
