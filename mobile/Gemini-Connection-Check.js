@@ -49,7 +49,7 @@ function parseGeminiCookies(raw, now = Date.now() / 1e3) {
 }
 
 // src/gemini.js
-var QUERY_SIGNATURE = "2/dWbCvkVB0X16r9NPnxifeOAAqdCqMf0xeWvau9yPy7g=";
+var QUERY_SIGNATURE = "2/5lDNmBrHIZkSoin7wYb4bP/STTnKMgWgTsrorauoKeg=";
 var ERROR_MESSAGES = {
   not_configured: "GitHub Actions Secret\uC5D0 GEMINI_COOKIE\uB97C \uB4F1\uB85D\uD558\uACE0 \uC911\uACC4\uB97C \uD55C \uBC88 \uC2E4\uD589\uD574 \uC8FC\uC138\uC694.",
   auth: "Google \uB85C\uADF8\uC778\uC774 \uB9CC\uB8CC\uB410\uAC70\uB098 \uC694\uCCAD\uC774 \uAC70\uBD80\uB410\uC5B4\uC694. Gemini \uC0AC\uC6A9\uB7C9 \uD398\uC774\uC9C0\uB97C \uD655\uC778\uD558\uACE0 GEMINI_COOKIE\uB97C \uAC31\uC2E0\uD574 \uC8FC\uC138\uC694.",
@@ -67,10 +67,23 @@ var GeminiError = class extends Error {
 };
 function usageUrl(signature = QUERY_SIGNATURE) {
   const variables = JSON.stringify({
-    g1Request: { entrypoints: ["GEMINI_USAGE_SETTINGS_UPGRADE_BANNER"] },
-    workspaceRequest: { recommendationsForSurfaceRequests: [] }
+    includeUsageLimits: true,
+    g1Request: { entrypoints: ["GEMINI_USAGE_SETTINGS_UPGRADE_BANNER", "GEMINI_USAGE_SETTINGS_AI_CREDITS_UPSELL_CARD", "GEMINI_USAGE_SETTINGS_UPGRADE_AND_CREDITS_BANNER"] },
+    workspaceRequest: { recommendationsForSurfaceRequests: [{ recommendationSurface: { rpOnramp: "GEMINI_CHAT_USAGE_LIMITS_UPSELL", version: "1" }, maxRecommendationCount: 1 }] }
   });
   return "https://gemini.google.com/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery?query_signature=" + encodeURIComponent(signature) + "&variables=" + encodeURIComponent(variables);
+}
+function usageInfos(node, out = [], depth = 0) {
+  if (!node || typeof node !== "object" || depth > 10) return out;
+  if (Array.isArray(node)) {
+    for (const item of node) usageInfos(item, out, depth + 1);
+    return out;
+  }
+  for (const [key, value] of Object.entries(node)) {
+    if (key === "getUsageInfo" && value && typeof value === "object" && !Array.isArray(value)) out.push(value);
+    else usageInfos(value, out, depth + 1);
+  }
+  return out;
 }
 function normalize(text) {
   let results;
@@ -79,15 +92,17 @@ function normalize(text) {
   } catch {
     throw new GeminiError("schema");
   }
+  if (results && !Array.isArray(results)) results = [results];
   if (!Array.isArray(results)) throw new GeminiError("schema");
-  const result = results.find((r) => r?.data && Object.hasOwn(r.data, "viewer"));
-  if (!result) throw new GeminiError("schema");
-  if (result.data.viewer === null) throw new GeminiError("auth");
-  const pools = result.data.viewer?.rpcs?.getUsageInfo?.pools;
-  if (!Array.isArray(pools)) throw new GeminiError("schema");
+  if (results.some((r) => r?.data && Object.hasOwn(r.data, "viewer") && r.data.viewer === null)) throw new GeminiError("auth");
+  const pools = results.flatMap((r) => usageInfos(r?.data)).flatMap((info) => Array.isArray(info.pools) ? info.pools : []);
+  if (!pools.length) {
+    const denied = results.some((r) => Array.isArray(r?.errors) && r.errors.some((e) => [7, 16].includes(e?.extensions?.status?.code) && Array.isArray(e.path) && e.path.includes("getUsageInfo")));
+    throw new GeminiError(denied ? "auth" : "schema");
+  }
   const windows = [];
   for (const [id, label] of [["GXU_FIVE_HOURLY", "5\uC2DC\uAC04"], ["GXU_WEEKLY", "\uC8FC\uAC04"]]) {
-    const pool = pools.find((p) => p?.poolType === id);
+    const pool = pools.find((p) => p?.poolType === id && typeof p.percentageUsed === "number") || pools.find((p) => p?.poolType === id);
     const value = pool?.percentageUsed;
     if (typeof value !== "number" || !Number.isFinite(value) || value < 0) continue;
     const rawReset = pool.gxu?.windowRefreshesAt;
