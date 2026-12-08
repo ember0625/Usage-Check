@@ -17,11 +17,41 @@ export async function fetchUsage(cookie, { fetchImpl = fetch, signature } = {}) 
   if ([301, 302, 303, 307, 308, 401, 403].includes(response.status)) throw new GeminiError("auth");
   if (response.status === 429) throw new GeminiError("rate_limit");
   if (response.status >= 500) throw new GeminiError("unavailable");
-  if (response.status !== 200) throw new GeminiError("schema");
+  if (response.status !== 200) throw withShape(new GeminiError("schema"), { status: response.status });
   let text;
   try { text = await response.text(); } catch { throw new GeminiError("unavailable"); }
   if (text.trimStart().startsWith("<")) throw new GeminiError("auth");
-  return normalize(text);
+  try { return normalize(text); }
+  catch (err) { throw withShape(err, describeShape(text)); }
+}
+
+function withShape(err, shape) { err.shape = shape; return err; }
+
+// 해석 실패 원인을 보기 위한 응답 '모양'만 만들어요. 값(계정·사용량·메시지 문장)은 넣지 않고
+// 키 이름, 자료형, 숫자·대문자 상태 코드만 남겨요.
+export function describeShape(text) {
+  const safeKey = (k) => (/^[A-Za-z_][A-Za-z0-9_]{0,40}$/.test(k) ? k : "?");
+  const code = (v) => (typeof v === "number" || (typeof v === "string" && /^[A-Z0-9_]{1,40}$/.test(v)) ? v : typeof v);
+  const kind = (v) => (v === null ? "null" : Array.isArray(v) ? "array" : typeof v);
+  let parsed;
+  try { parsed = JSON.parse(text.trim().replace(/^\)\]\}'\s*/, "")); }
+  catch { return { length: text.length, json: false }; }
+  if (!Array.isArray(parsed)) return { json: true, top: kind(parsed), keys: parsed && typeof parsed === "object" ? Object.keys(parsed).map(safeKey) : [] };
+  return { json: true, items: parsed.slice(0, 5).map((r) => {
+    if (!r || typeof r !== "object") return kind(r);
+    const viewer = r.data?.viewer;
+    return {
+      keys: Object.keys(r).map(safeKey),
+      dataKeys: r.data && typeof r.data === "object" ? Object.keys(r.data).map(safeKey) : kind(r.data),
+      viewer: kind(viewer),
+      rpcs: viewer?.rpcs && typeof viewer.rpcs === "object" ? Object.fromEntries(Object.entries(viewer.rpcs).map(([k, v]) => [safeKey(k), kind(v)])) : kind(viewer?.rpcs),
+      pools: Array.isArray(viewer?.rpcs?.getUsageInfo?.pools) ? viewer.rpcs.getUsageInfo.pools.map((p) => code(p?.poolType)) : kind(viewer?.rpcs?.getUsageInfo?.pools),
+      errors: Array.isArray(r.errors) ? r.errors.slice(0, 5).map((e) => ({
+        path: Array.isArray(e?.path) ? e.path.map((x) => (typeof x === "number" ? x : safeKey(String(x)))) : undefined,
+        ext: e?.extensions && typeof e.extensions === "object" ? Object.fromEntries(Object.entries(e.extensions).slice(0, 8).map(([k, v]) => [safeKey(k), code(v)])) : undefined,
+      })) : kind(r.errors),
+    };
+  }) };
 }
 
 export async function fetchUsageWithRetry(cookie, { fetchImpl = fetch, signature, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), log = console.log } = {}) {
@@ -47,6 +77,7 @@ export async function runRelay(env = process.env, { fetchImpl = fetch, log = con
       return 0;
     } catch (err) {
       error(ERROR_MESSAGES[err instanceof GeminiError ? err.code : "unavailable"]);
+      if (err?.shape) error("응답 모양: " + JSON.stringify(err.shape));
       return 1;
     }
   }
