@@ -1,7 +1,7 @@
 # AI 사용량 (Usage-Check)
 
-Claude·Codex·Gemini 앱의 **사용 한도(5시간·주간)를 휴대폰에서 한눈에** 보는 개인용 대시보드예요.
-내 Cloudflare 계정(무료)에 내 사이트로 설치해서 쓰고, **Claude·Codex는 휴대폰만으로 설치할 수 있어요.** Gemini 자동 조회는 별도로 Google 로그인 쿠키 등록이 필요합니다.
+Claude·Codex·Gemini·Muse 앱의 **사용 한도(5시간·주간)를 휴대폰에서 한눈에** 보는 개인용 대시보드예요.
+내 Cloudflare 계정(무료)에 내 사이트로 설치해서 쓰고, **Claude·Codex는 휴대폰만으로 설치할 수 있어요.** Gemini·Muse 자동 조회는 별도로 로그인 쿠키 등록이 필요합니다.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/ember0625/Usage-Check)
 
@@ -12,8 +12,9 @@ Claude·Codex·Gemini 앱의 **사용 한도(5시간·주간)를 휴대폰에서
 | **Gemini 앱** | 앱의 5시간·주간 한도. Google 로그인 쿠키를 GitHub Secret에 별도로 등록해야 해요 |
 | **Grok** | 구독 공용 주간 사용률과 초기화 시각. 대시보드의 Grok 카드에서 아이폰으로 로그인·승인해요. 대시보드와 2×2 위젯에 주간 한도만 표시해요 |
 | **Antigravity** (Google AI Pro/Ultra) | Gemini 모델, Claude·GPT 모델 각각의 5시간·주간 한도. 카드에서 Google 로그인 후 코드를 붙여넣어요. ⚠️ 약관 위반 소지가 있어요 (아래 참고) |
+| **Muse 앱** (Meta) | 앱의 주간 한도와 남은 추가 토큰. muse.ai 로그인 쿠키를 GitHub Secret에 별도로 등록해야 해요 |
 
-- 15분마다 자동 갱신 (Claude는 Cloudflare, Codex·Gemini는 GitHub Actions가 조회)
+- 15분마다 자동 갱신 (Claude는 Cloudflare, Codex·Gemini·Muse는 GitHub Actions가 조회)
 - 사용량에 따라 색이 바뀌어요 (50% 미만 초록, 50% 이상 노랑, 80% 이상 빨강 — iOS 배터리 위젯과 같은 시스템 색)
 - 막대의 색은 실제 사용률을, 바탕의 밝은 음영은 초기화 주기 중 지난 시간의 비율을 보여줘요.
 - 표시할 서비스와 순서: 대시보드 아래 **표시할 서비스**에서 스위치로 끄고 켜고, ↑↓로 순서를 바꿔요. 대시보드와 위젯이 이 순서를 따라요. 끈 서비스는 숨고 자동 조회도 멈춰요 (연결은 유지)
@@ -94,7 +95,7 @@ Codex 사용량은 chatgpt.com이 Cloudflare에서 오는 요청을 막아서, *
    - `WORKER_URL`: 2단계에서 메모한 주소 (예: `https://usage-check.내이름.workers.dev`)
 3. 내 레포 → **Actions** 탭으로 가요.
    - 워크플로를 켜라는 안내가 보이면 켜 주세요.
-   - **Codex·Gemini 사용량 중계 → Run workflow**를 눌러 한 번 바로 실행해요.
+   - **Codex·Gemini·Muse 사용량 중계 → Run workflow**를 눌러 한 번 바로 실행해요.
 
 ### 4단계. 계정 연결하기
 
@@ -115,6 +116,10 @@ Codex 사용량은 chatgpt.com이 Cloudflare에서 오는 요청을 막아서, *
 ## Gemini 앱 연결 (선택)
 
 [Gemini 자동 조회 설정 안내](docs/gemini-setup.md)를 따라 `GEMINI_COOKIE`를 GitHub Actions Secret에 등록해 주세요. 기존 중계 작업이 Codex와 Gemini를 함께 조회합니다. 쿠키 만료 시 재등록이 필요할 수 있으며, 아이폰 Safari 확장에서 쿠키를 내보내 Scriptable로 조회하는 방식은 실계정에서 확인했습니다. GitHub 서버의 실계정 조회도 확인했습니다. 설정 후 중계를 실행하고 대시보드 수치를 확인해 주세요. PC는 필요하지 않습니다.
+
+## Muse 앱 연결 (선택)
+
+[Muse 자동 조회 설정 안내](docs/muse-setup.md)를 따라 `MUSE_COOKIE`를 GitHub Actions Secret에 등록해 주세요. 같은 중계 작업이 Muse 앱의 주간 사용률도 함께 조회합니다.
 
 ## 선택 기능
 
@@ -184,7 +189,7 @@ GitHub의 예약 실행이 밀려서 값이 15분 넘게 오래되면, Cloudflar
         ▲    │
         │    └─ 저장소(Durable Object): 토큰·사용량 저장, 토큰 갱신은 한 번에 하나씩 처리
         │
-[내 GitHub Actions] ── 15분마다 ──▶ chatgpt.com: Codex 사용량, gemini.google.com: Gemini 앱 사용량 조회 → Worker에 올림
+[내 GitHub Actions] ── 15분마다 ──▶ chatgpt.com: Codex 사용량, gemini.google.com: Gemini 앱, muse.ai: Muse 앱 사용량 조회 → Worker에 올림
 ```
 
 ```
@@ -196,6 +201,8 @@ src/codex.js    Codex 로그인(기기 코드)과 토큰 갱신
 src/antigravity.js, src/antigravity-protocol.js   Antigravity 로그인(Google OAuth, 코드 붙여넣기)과 사용량 조회
 src/gemini.js   Gemini 앱 사용량 정규화·중계 입력 검증
 scripts/gemini-relay.mjs   Gemini 앱 조회 중계 (쿠키는 GitHub Secret)
+src/muse.js     Muse 앱 사용량 정규화·중계 입력 검증
+scripts/muse-relay.mjs   Muse 앱 조회 중계 (쿠키는 GitHub Secret)
 src/page.js     대시보드 화면
 src/widget.js   iOS 위젯(Scriptable) 스크립트
 scripts/codex-relay.mjs, .github/workflows/codex-usage.yml   Codex 조회 중계 (GitHub Actions)

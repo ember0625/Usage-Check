@@ -540,7 +540,7 @@ function renderCard(name) {
       el("h2", {}, meta.title),
       u && u.plan ? el("span", { class: "badge" }, u.plan) : null));
 
-  if (name === "gemini") return renderGeminiCard(card, s);
+  if (SECRET_INFO[name]) return renderSecretCard(name, card, s);
 
   if (!s.connected && s.configured === false) {
     card.append(el("div", { class: "status-row" }, el("span", { class: "status-text" }, "설정 필요")));
@@ -560,7 +560,7 @@ function renderCard(name) {
     card.append(el("div", { class: "windows" }, u.windows.map(renderWindow)));
   } else if (!u) {
     card.append(el("p", { class: "empty" }, s.relay
-      ? "GitHub Actions의 첫 갱신을 기다리는 중이에요. 레포 → Actions → 'Codex·Gemini 사용량 중계' → Run workflow로 바로 실행할 수 있어요."
+      ? "GitHub Actions의 첫 갱신을 기다리는 중이에요. 레포 → Actions → 'Codex·Gemini·Muse 사용량 중계' → Run workflow로 바로 실행할 수 있어요."
       : "아직 사용량이 없어요. 새로고침을 눌러보세요."));
   } else {
     card.append(el("p", { class: "empty" }, "사용량 정보가 없어요."));
@@ -569,16 +569,40 @@ function renderCard(name) {
   return card;
 }
 
-// Gemini 인증은 GitHub Secret에서만 관리해요. 화면에는 쿠키 입력란을 만들지 않아요.
-function renderGeminiCard(card, s) {
+// Gemini·Muse 인증은 GitHub Secret에서만 관리해요. 화면에는 쿠키 입력란을 만들지 않아요.
+const SECRET_INFO = {
+  gemini: {
+    note: "Gemini 앱 · 5시간 / 주간 한도", secret: "GEMINI_COOKIE",
+    docs: "https://github.com/ember0625/Usage-Check/blob/main/docs/gemini-setup.md", docsLabel: "Gemini 연결·해제 방법",
+    site: "https://gemini.google.com/usage", siteLabel: "Google에서 사용량 확인",
+  },
+  muse: {
+    note: "Muse 앱 · 주간 한도", secret: "MUSE_COOKIE",
+    docs: "https://github.com/ember0625/Usage-Check/blob/main/docs/muse-setup.md", docsLabel: "Muse 연결·해제 방법",
+    site: "https://muse.ai/settings", siteLabel: "muse.ai에서 사용량 확인",
+  },
+};
+
+// 120000000 → "1.2억", 35000 → "3.5만"
+function tokenCount(n) {
+  const short = (v, unit) => (Math.round(v * 10) / 10).toLocaleString("ko-KR") + unit;
+  if (n >= 1e8) return short(n / 1e8, "억");
+  if (n >= 1e4) return short(n / 1e4, "만");
+  return n.toLocaleString("ko-KR");
+}
+
+function renderSecretCard(name, card, s) {
+  const info = SECRET_INFO[name];
   const u = s.usage;
-  card.append(el("p", { class: "note" }, "Gemini 앱 · 5시간 / 주간 한도"));
+  card.append(el("p", { class: "note" }, info.note));
   if (s.connected && u && u.windows && u.windows.length) {
     card.append(el("div", { class: "windows" }, u.windows.map(renderWindow)));
   } else {
     card.append(el("p", { class: "empty" }, s.connected ? "아직 사용량이 없어요." : "연결 안 됨"));
   }
   const foot = el("div", { class: "foot" });
+  // Muse는 주간 한도와 따로 쓰는 추가 토큰(만료 없음)이 있어요.
+  if (s.connected && u && u.topup_tokens > 0) foot.append(el("span", { class: "meta" }, "추가 토큰 " + tokenCount(u.topup_tokens) + " 남음"));
   const meta = [];
   if (u && u.fetched_at) meta.push("최근 갱신: " + ago(u.fetched_at));
   if (s.connected) meta.push("GitHub Actions로 갱신");
@@ -587,13 +611,13 @@ function renderGeminiCard(card, s) {
   if (u && !u.ok && s.connected) foot.append(el("span", { class: "err" }, u.needs_reconnect ? u.error : "갱신 실패: " + (u.error || "")));
   const stale = s.connected && u && relayStaleNote(u);
   if (stale) foot.append(stale);
-  const waiting = relayWaitNote("gemini");
+  const waiting = relayWaitNote(name);
   if (waiting) foot.append(waiting);
   if (!s.connected || (u && u.needs_reconnect)) {
-    foot.append(el("p", { class: "note" }, "GitHub의 GEMINI_COOKIE를 등록·갱신한 뒤 'Codex·Gemini 사용량 중계'를 실행하세요. 로그인 쿠키는 채팅에 보내지 마세요."));
+    foot.append(el("p", { class: "note" }, "GitHub의 " + info.secret + "를 등록·갱신한 뒤 'Codex·Gemini·Muse 사용량 중계'를 실행하세요. 로그인 쿠키는 채팅에 보내지 마세요."));
   }
-  foot.append(el("a", { class: "text-btn", href: "https://github.com/ember0625/Usage-Check/blob/main/docs/gemini-setup.md", target: "_blank", rel: "noopener noreferrer" }, "Gemini 연결·해제 방법"));
-  foot.append(el("a", { class: "text-btn", href: "https://gemini.google.com/usage", target: "_blank", rel: "noopener noreferrer" }, "Google에서 사용량 확인"));
+  foot.append(el("a", { class: "text-btn", href: info.docs, target: "_blank", rel: "noopener noreferrer" }, info.docsLabel));
+  foot.append(el("a", { class: "text-btn", href: info.site, target: "_blank", rel: "noopener noreferrer" }, info.siteLabel));
   card.append(foot);
   return card;
 }

@@ -86,7 +86,7 @@ test("the widget leaves out hidden services unless the Parameter names them", as
   const names = (texts) => texts.filter((t) => ["Claude", "Codex", "Gemini", "Grok", "Antigravity"].includes(t));
   assert.deepEqual(names(await runWidget("medium", data)), ["Claude", "Codex", "Antigravity"]);
   assert.deepEqual(names(await runWidget("medium", data, "grok")), ["Grok"], "an explicit Parameter wins");
-  const empty = await runWidget("medium", { ...data, hidden: ["claude", "codex", "gemini", "grok", "antigravity"] });
+  const empty = await runWidget("medium", { ...data, hidden: ["claude", "codex", "gemini", "grok", "antigravity", "muse"] });
   assert.ok(empty.some((t) => t.includes("보여줄 서비스가 없어요")));
   // 예전 서버 응답(hidden 없음)에서는 앞에서부터 보여줘요. (중간 위젯은 최대 4개)
   assert.deepEqual(names(await runWidget("medium", { claude: p, codex: p, gemini: p, grok: p })), ["Claude", "Codex", "Gemini", "Grok"]);
@@ -95,12 +95,12 @@ test("the widget leaves out hidden services unless the Parameter names them", as
 test("the service order is validated, saved and returned, and can be saved alone", async () => {
   await settings({ hidden: [] });
   const saved = await (await settings({ order: ["grok", "nope", "antigravity", "grok", "claude"] })).json();
-  assert.deepEqual(saved.order, ["grok", "antigravity", "claude", "codex", "gemini"], "unknown names and duplicates dropped, missing ones appended");
+  assert.deepEqual(saved.order, ["grok", "antigravity", "claude", "codex", "gemini", "muse"], "unknown names and duplicates dropped, missing ones appended");
   assert.equal(saved.hidden, undefined, "saving the order leaves the hidden list alone");
   const dash = await (await mf.dispatchFetch("https://worker.test/api/usage", { headers: authed })).json();
-  assert.deepEqual(dash.order, ["grok", "antigravity", "claude", "codex", "gemini"]);
+  assert.deepEqual(dash.order, ["grok", "antigravity", "claude", "codex", "gemini", "muse"]);
   const widget = await (await mf.dispatchFetch("https://worker.test/api/widget?key=wkey")).json();
-  assert.deepEqual(widget.order, ["grok", "antigravity", "claude", "codex", "gemini"]);
+  assert.deepEqual(widget.order, ["grok", "antigravity", "claude", "codex", "gemini", "muse"]);
   assert.equal((await settings({ foo: 1 })).status, 400);
 });
 

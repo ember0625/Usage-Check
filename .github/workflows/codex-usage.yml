@@ -1,4 +1,4 @@
-name: Codex·Gemini 사용량 중계
+name: Codex·Gemini·Muse 사용량 중계
 
 on:
   schedule:
@@ -39,8 +39,24 @@ jobs:
           GEMINI_COOKIE: ${{ secrets.GEMINI_COOKIE }}
           GEMINI_QUERY_SIGNATURE: ${{ vars.GEMINI_QUERY_SIGNATURE }}
           GEMINI_CHECK_ONLY: ${{ github.ref_name != github.event.repository.default_branch }}
-      - name: Muse 조회 방법 검사 (브랜치 전용)
-        if: ${{ !cancelled() && github.ref_name != github.event.repository.default_branch }}
-        run: node scripts/muse-probe.mjs
+      # Muse 설정 화면의 서버 액션 ID는 배포마다 바뀔 수 있어요. 찾은 ID를 캐시에 두고 다시 써요.
+      - uses: actions/cache/restore@v4
+        if: ${{ !cancelled() }}
+        with:
+          path: .muse-cache
+          key: muse-action-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: muse-action-
+      - name: Muse 앱 사용량 조회
+        id: muse
+        if: ${{ !cancelled() }}
+        run: node scripts/muse-relay.mjs
         env:
+          WORKER_URL: ${{ secrets.WORKER_URL }}
+          RELAY_SECRET: ${{ secrets.RELAY_SECRET }}
           MUSE_COOKIE: ${{ secrets.MUSE_COOKIE }}
+          MUSE_CHECK_ONLY: ${{ github.ref_name != github.event.repository.default_branch }}
+      - uses: actions/cache/save@v4
+        if: ${{ !cancelled() && steps.muse.outputs.cache_changed == 'true' }}
+        with:
+          path: .muse-cache
+          key: muse-action-${{ github.run_id }}-${{ github.run_attempt }}

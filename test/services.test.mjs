@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { SERVICES, SERVICE_IDS, TOKEN_SERVICES, RELAY_SERVICES, idsWithLogin } from "../src/services.js";
+import { SERVICES, SERVICE_IDS, TOKEN_SERVICES, RELAY_SERVICES, SECRET_SERVICES, idsWithLogin } from "../src/services.js";
 import { BRAND_LOGOS } from "../src/brand-logos.js";
 import { renderPage } from "../src/page.js";
 import { widgetScript } from "../src/widget.js";
@@ -35,9 +35,10 @@ test("every service has a unique id, a title, a color and an embedded logo", () 
     assert.ok(BRAND_LOGOS[s.id]?.startsWith("data:image/png;base64,"), s.id + " logo");
     assert.ok(["paste", "device", "secret"].includes(s.login), s.id + " login");
   }
-  assert.deepEqual(TOKEN_SERVICES, SERVICE_IDS.filter((id) => id !== "gemini"));
+  assert.deepEqual(TOKEN_SERVICES, SERVICE_IDS.filter((id) => id !== "gemini" && id !== "muse"));
   assert.deepEqual(idsWithLogin("paste"), ["claude", "antigravity"]);
-  assert.deepEqual(RELAY_SERVICES, ["codex", "gemini"]);
+  assert.deepEqual(RELAY_SERVICES, ["codex", "gemini", "muse"]);
+  assert.deepEqual(SECRET_SERVICES, ["gemini", "muse"]);
 });
 
 test("the Worker and the token store know every service", async () => {
@@ -86,5 +87,5 @@ test("the widget's refresh screen lists every shown service in the saved order",
   };
   await runInNewContext("(async () => {" + widgetScript("https://x.test", "k") + "})()", context);
   const names = rows.map((r) => String(r).split("  ")[0]).filter((t) => SERVICES.some((s) => s.title === t));
-  assert.deepEqual(names, ["Antigravity", "Grok", "Claude", "Gemini"], "Antigravity is included, Codex is hidden, order is kept");
+  assert.deepEqual(names, ["Antigravity", "Grok", "Claude", "Gemini", "Muse"], "Antigravity is included, Codex is hidden, order is kept, an unsaved new service comes last");
 });

@@ -1,0 +1,174 @@
+// Muse 앱 사용량 중계. 쿠키는 GitHub Secret(MUSE_COOKIE)에서만 읽고 muse.ai로만 보내요.
+// Worker에는 정규화된 사용량(주간 %, 초기화 시각, 플랜, 추가 토큰) 또는 정해진 오류 코드만 보내요.
+//
+// muse.ai 설정 화면은 Next.js 서버 액션 fetchSubscriptionAction으로 사용량을 받아요.
+// 액션 ID는 배포마다 바뀔 수 있어서, 배포 ID별로 .muse-cache/action.json에 기억해 두고
+// 모르는 배포면 로그인된 설정 화면의 공개 스크립트에서 다시 찾아요.
+import { pathToFileURL } from "node:url";
+import { readFileSync, writeFileSync, mkdirSync, appendFileSync } from "node:fs";
+import { ERROR_MESSAGES, MuseError, normalize, parseActionResponse, parseMuseCookies } from "../src/muse.js";
+
+const ORIGIN = "https://muse.ai";
+const UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+const CACHE_DIR = ".muse-cache";
+const CACHE_FILE = CACHE_DIR + "/action.json";
+const ACTION_RE = /createServerReference\)\("([0-9a-f]{40,44})",[^;]{0,160}?"fetchSubscriptionAction"\)/;
+const CHUNK_RE = /\/_next\/static\/[A-Za-z0-9/_.-]+\.js/g;
+const NESTED_RE = /static\/immutable\/chunks\/[A-Za-z0-9_-]+\.js/g;
+
+export function readCache() {
+  try {
+    const c = JSON.parse(readFileSync(CACHE_FILE, "utf8"));
+    if (typeof c?.deploymentId === "string" && /^[0-9a-f]{40,44}$/.test(c?.actionId || "")) return c;
+  } catch {}
+  return null;
+}
+
+function writeCache(c) {
+  try { mkdirSync(CACHE_DIR, { recursive: true }); writeFileSync(CACHE_FILE, JSON.stringify(c)); return true; } catch { return false; }
+}
+
+async function get(fetchImpl, path, cookie, accept = "text/html") {
+  try {
+    return await fetchImpl(ORIGIN + path, { headers: { ...(cookie ? { Cookie: cookie } : {}), Accept: accept, "User-Agent": UA }, redirect: "manual", signal: AbortSignal.timeout(20000) });
+  } catch { throw new MuseError("unavailable"); }
+}
+
+async function deploymentIdOf(fetchImpl) {
+  const res = await get(fetchImpl, "/api/client-version", null, "application/json");
+  if (res.status >= 500) throw new MuseError("unavailable");
+  const body = await res.json().catch(() => null);
+  return typeof body?.deploymentId === "string" && body.deploymentId.length < 200 ? body.deploymentId : "";
+}
+
+// 설정 화면의 공개 스크립트를 따라가며 액션 ID를 찾아요. (동시에 여러 개씩 받아요)
+async function discoverActionId(fetchImpl, cookie) {
+  const res = await get(fetchImpl, "/settings", cookie);
+  if ([301, 302, 303, 307, 308, 401, 403].includes(res.status)) throw new MuseError("auth");
+  if (res.status === 429) throw new MuseError("rate_limit");
+  if (res.status >= 500) throw new MuseError("unavailable");
+  if (res.status !== 200) throw new MuseError("schema");
+  const html = await res.text();
+  const queue = [...new Set(html.match(CHUNK_RE) || [])];
+  const seen = new Set(queue);
+  while (queue.length && seen.size < 1500) {
+    const batch = queue.splice(0, 16);
+    const texts = await Promise.all(batch.map((path) =>
+      fetchImpl(ORIGIN + path, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(20000) }).then((r) => (r.ok ? r.text() : "")).catch(() => "")));
+    for (const js of texts) {
+      const m = js.match(ACTION_RE);
+      if (m) return m[1];
+      for (const more of js.match(NESTED_RE) || []) {
+        const path = "/_next/" + more;
+        if (!seen.has(path)) { seen.add(path); queue.push(path); }
+      }
+    }
+  }
+  throw new MuseError("schema");
+}
+
+async function callAction(fetchImpl, cookie, actionId, deploymentId) {
+  let res;
+  try {
+    res = await fetchImpl(ORIGIN + "/settings", {
+      method: "POST", redirect: "manual", signal: AbortSignal.timeout(20000),
+      headers: {
+        Cookie: cookie, Accept: "text/x-component", "Content-Type": "text/plain;charset=UTF-8", "User-Agent": UA,
+        "Next-Action": actionId,
+        "Next-Router-State-Tree": encodeURIComponent(JSON.stringify(["", { children: ["settings", { children: ["__PAGE__", {}] }] }, null, null, true])),
+        ...(deploymentId ? { "x-deployment-id": deploymentId } : {}),
+        Origin: ORIGIN, Referer: ORIGIN + "/settings",
+        "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty",
+      },
+      body: JSON.stringify([{ includeAgreement: false }]),
+    });
+  } catch { throw new MuseError("unavailable"); }
+  // 배포가 바뀌어 액션 ID가 사라졌으면 다시 찾아요.
+  if (res.headers.get("x-nextjs-action-not-found") === "1" || res.status === 404) return { stale: true };
+  if ([301, 302, 303, 307, 308, 401].includes(res.status)) throw new MuseError("auth");
+  if (res.status === 429) throw new MuseError("rate_limit");
+  if (res.status >= 500) throw new MuseError("unavailable");
+  // 403은 요청 헤더 검사에서 막힌 경우예요(로그아웃은 401). Meta가 검사를 바꾼 것으로 봐요.
+  if (res.status !== 200) throw new MuseError("schema");
+  let text;
+  try { text = await res.text(); } catch { throw new MuseError("unavailable"); }
+  const result = parseActionResponse(text);
+  // 로그아웃된 쿠키는 success:false로 와요.
+  if (result.success !== true) throw new MuseError("auth");
+  return { data: normalize(result) };
+}
+
+export async function fetchUsage(rawCookie, { fetchImpl = fetch, cache = readCache(), onCache = () => {} } = {}) {
+  let cookie;
+  try { cookie = parseMuseCookies(rawCookie); } catch { throw new MuseError("cookie_format"); }
+  const deploymentId = await deploymentIdOf(fetchImpl);
+  let actionId = cache && cache.deploymentId === deploymentId ? cache.actionId : null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (!actionId) {
+      actionId = await discoverActionId(fetchImpl, cookie);
+      onCache({ deploymentId, actionId });
+    }
+    const r = await callAction(fetchImpl, cookie, actionId, deploymentId);
+    if (!r.stale) return r.data;
+    actionId = null;
+  }
+  throw new MuseError("schema");
+}
+
+export async function runRelay(env = process.env, { fetchImpl = fetch, log = console.log, error = console.error } = {}) {
+  const cookie = env.MUSE_COOKIE || "";
+  let cacheChanged = false;
+  const onCache = (c) => { cacheChanged = writeCache(c) || cacheChanged; };
+  const finish = (code) => {
+    if (env.GITHUB_OUTPUT) { try { appendFileSync(env.GITHUB_OUTPUT, `cache_changed=${cacheChanged}\n`); } catch {} }
+    return code;
+  };
+  // PR 브랜치에서는 실제 서버 조회만 확인하고 대시보드에 보내지 않아요.
+  if (env.MUSE_CHECK_ONLY === "true") {
+    if (!cookie.trim()) { log("Muse가 설정되지 않아 건너뜀."); return finish(0); }
+    try {
+      const data = await fetchUsage(cookie, { fetchImpl, onCache });
+      log("Muse 서버 조회 성공 (검사 전용: 대시보드 변경 없음)");
+      log(`주간: ${Number(data.windows[0].used_percent.toFixed(2))}% 사용` + (data.plan ? ` · 플랜 ${data.plan}` : "") + (data.topup_tokens ? ` · 추가 토큰 ${data.topup_tokens}` : ""));
+      return finish(0);
+    } catch (err) {
+      error(ERROR_MESSAGES[err instanceof MuseError ? err.code : "unavailable"]);
+      return finish(1);
+    }
+  }
+  const secret = (env.RELAY_SECRET || "").trim();
+  let origin;
+  try {
+    const url = new URL((env.WORKER_URL || "").trim());
+    if (url.protocol !== "https:" || url.username || url.password) throw new Error();
+    origin = url.origin;
+  } catch {
+    if (!cookie.trim()) { log("Muse가 설정되지 않아 건너뜀."); return finish(0); }
+    error("WORKER_URL에 올바른 https 주소를 설정해 주세요."); return finish(1);
+  }
+  if (!secret) {
+    if (!cookie.trim()) { log("Muse가 설정되지 않아 건너뜀."); return finish(0); }
+    error("RELAY_SECRET을 설정해 주세요."); return finish(1);
+  }
+  let payload;
+  if (!cookie.trim()) {
+    payload = { ok: false, code: "not_configured" };
+  } else {
+    try { payload = { ok: true, data: await fetchUsage(cookie, { fetchImpl, onCache }) }; }
+    catch (err) { payload = { ok: false, code: err instanceof MuseError ? err.code : "unavailable" }; }
+  }
+  try {
+    const response = await fetchImpl(`${origin}/relay/muse/usage`, {
+      method: "POST", redirect: "manual", signal: AbortSignal.timeout(20000),
+      headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json", "X-GitHub-Repository": env.GITHUB_REPOSITORY || "" },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) { error(`Muse 결과 전송 실패 (HTTP ${response.status}). Worker 배포와 RELAY_SECRET을 확인해 주세요.`); return finish(1); }
+  } catch { error("Worker에 Muse 결과를 전송하지 못했어요."); return finish(1); }
+  if (payload.ok) { log("Muse 사용량을 올렸어요."); return finish(0); }
+  if (payload.code === "not_configured") { log("Muse가 설정되지 않았어요."); return finish(0); }
+  error(ERROR_MESSAGES[payload.code]);
+  return finish(1);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = await runRelay();
