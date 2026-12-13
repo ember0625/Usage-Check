@@ -48,3 +48,49 @@ for (const path of ["/", "/settings", "/app", "/api/auth/check", "/api/client-ve
     if (apis.length) console.log("  API 경로:", apis.join(" "));
   }
 }
+
+// ---- 2단계: 사용량 서버 액션(fetchSubscriptionAction) 호출 ----
+// 액션 ID는 배포마다 바뀔 수 있어서 공개 스크립트에서 찾아요.
+const html = await (await fetch(ORIGIN + "/settings", { headers: { Cookie: cookie, Accept: "text/html" }, redirect: "manual" })).text();
+const chunks = [...new Set(html.match(/\/_next\/static\/[A-Za-z0-9/_.-]+\.js/g) || [])];
+let actionId = null;
+const queue = [...chunks], done = new Set();
+while (queue.length && !actionId && done.size < 800) {
+  const c = queue.shift();
+  if (done.has(c)) continue;
+  done.add(c);
+  let js;
+  try { js = await (await fetch(ORIGIN + c)).text(); } catch { continue; }
+  const m = js.match(/createServerReference\)\("([0-9a-f]{40,44})",[^;]{0,120}?"fetchSubscriptionAction"\)/);
+  if (m) actionId = m[1];
+  for (const more of js.match(/static\/immutable\/chunks\/[a-z0-9_-]+\.js/g) || []) if (!done.has("/_next/" + more)) queue.push("/_next/" + more);
+}
+console.log("액션 ID 찾음:", !!actionId, "검사한 스크립트:", done.size);
+const safeShape = (v, depth = 0) => {
+  if (typeof v === "number" || typeof v === "boolean") return v;
+  if (typeof v === "string") return /^[A-Z][A-Z0-9_]{0,40}$/.test(v) ? v : `string(${v.length})`;
+  if (v && typeof v === "object" && depth < 6) {
+    if (Array.isArray(v)) return v.slice(0, 3).map((x) => safeShape(x, depth + 1));
+    return Object.fromEntries(Object.entries(v).slice(0, 60).map(([k, x]) => [/^[A-Za-z_][\w-]{0,40}$/.test(k) ? k : "?", safeShape(x, depth + 1)]));
+  }
+  return v === null ? null : typeof v;
+};
+if (actionId) {
+  for (const page of ["/settings", "/"]) {
+    const res = await fetch(ORIGIN + page, {
+      method: "POST", redirect: "manual",
+      headers: { Cookie: cookie, Accept: "text/x-component", "Content-Type": "text/plain;charset=UTF-8", "Next-Action": actionId },
+      body: JSON.stringify([{ includeAgreement: false }]),
+    });
+    const text = await res.text();
+    console.log(`액션 호출 ${page} → ${res.status} ${(res.headers.get("content-type") || "").split(";")[0]} ${text.length}B`);
+    for (const line of text.split("\n")) {
+      const at = line.indexOf(":");
+      if (at < 0) continue;
+      const body = line.slice(at + 1);
+      try { console.log("  행", line.slice(0, at), JSON.stringify(safeShape(JSON.parse(body)))); }
+      catch { console.log("  행", line.slice(0, at), `(JSON 아님 ${body.length}B)`); }
+    }
+    if (res.status === 200) break;
+  }
+}
