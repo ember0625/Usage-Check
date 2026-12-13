@@ -14,18 +14,23 @@ export async function fetchUsage(cookie, { fetchImpl = fetch, signature } = {}) 
       redirect: "manual", signal: AbortSignal.timeout(20000),
     });
   } catch { throw new GeminiError("unavailable"); }
-  if ([301, 302, 303, 307, 308, 401, 403].includes(response.status)) throw new GeminiError("auth");
+  if ([301, 302, 303, 307, 308, 401, 403].includes(response.status)) throw withReason(new GeminiError("auth"), `http_${response.status}`);
   if (response.status === 429) throw new GeminiError("rate_limit");
   if (response.status >= 500) throw new GeminiError("unavailable");
   if (response.status !== 200) throw withShape(new GeminiError("schema"), { status: response.status });
   let text;
   try { text = await response.text(); } catch { throw new GeminiError("unavailable"); }
-  if (text.trimStart().startsWith("<")) throw new GeminiError("auth");
+  if (text.trimStart().startsWith("<")) throw withReason(new GeminiError("auth"), "html");
   try { return normalize(text); }
-  catch (err) { throw withShape(err, describeShape(text)); }
+  catch (err) {
+    if (err instanceof GeminiError && err.code === "auth") withReason(err, "graphql");
+    throw withShape(err, describeShape(text));
+  }
 }
 
 function withShape(err, shape) { err.shape = shape; return err; }
+// 인증 거부가 어떤 모양이었는지(정해진 짧은 코드)만 남겨요. 응답 내용은 넣지 않아요.
+function withReason(err, reason) { err.reason = reason; return err; }
 
 // 해석 실패 원인을 보기 위한 응답 '모양'만 만들어요. 값(계정·사용량·메시지 문장)은 넣지 않고
 // 키 이름, 자료형, 숫자·대문자 상태 코드만 남겨요.
@@ -69,14 +74,26 @@ export function describeShape(text) {
   }) };
 }
 
+// 일시적인 오류는 한 번(3초 뒤), 인증 거부는 두 번(5초·20초 뒤)까지 다시 시도해요.
+// Google이 멀쩡한 쿠키를 가끔 한 번씩 거부해서, 바로 실패로 처리하면 실패 메일이 와요.
+// 쿠키가 정말 만료됐다면 다시 시도해도 계속 거부되므로 그대로 실패로 알려요. 429는 재시도하지 않아요.
+const RETRY_WAITS = { schema: [3000], unavailable: [3000], auth: [5000, 20000] };
+
 export async function fetchUsageWithRetry(cookie, { fetchImpl = fetch, signature, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), log = console.log } = {}) {
-  try { return await fetchUsage(cookie, { fetchImpl, signature }); }
-  catch (err) {
-    // 인증 거부·429는 재시도하지 않아요. 원본 응답/오류에는 개인정보가 있을 수 있어 출력하지 않아요.
-    if (!(err instanceof GeminiError) || !["schema", "unavailable"].includes(err.code)) throw err;
-    log("Gemini 응답 확인 실패. 3초 뒤 한 번 재시도합니다.");
-    await sleep(3000);
-    return fetchUsage(cookie, { fetchImpl, signature });
+  for (let attempt = 0; ; attempt++) {
+    try { return await fetchUsage(cookie, { fetchImpl, signature }); }
+    catch (err) {
+      const waits = err instanceof GeminiError ? RETRY_WAITS[err.code] : undefined;
+      // 원본 응답/오류에는 개인정보가 있을 수 있어 정해진 문구와 짧은 원인 코드만 출력해요.
+      const why = err?.reason ? ` (원인: ${err.reason})` : "";
+      if (!waits || attempt >= waits.length) {
+        if (attempt > 0) log(`Gemini 재시도도 실패했어요${why}.`);
+        throw err;
+      }
+      const label = err.code === "auth" ? "요청이 거부됐어요" : "응답을 확인하지 못했어요";
+      log(`Gemini ${label}${why}. ${waits[attempt] / 1000}초 뒤 다시 시도합니다.`);
+      await sleep(waits[attempt]);
+    }
   }
 }
 
