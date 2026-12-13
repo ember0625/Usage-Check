@@ -3,10 +3,11 @@ import * as codex from "./codex.js";
 import * as grok from "./grok.js";
 import * as antigravity from "./antigravity.js";
 import { validateUsage as validateGeminiUsage, ERROR_MESSAGES as GEMINI_ERRORS } from "./gemini.js";
+import { validateUsage as validateMuseUsage, ERROR_MESSAGES as MUSE_ERRORS } from "./muse.js";
 import { ICON_SVG, renderPage } from "./page.js";
 import { widgetScript } from "./widget.js";
 import { tokenStore } from "./tokens.js";
-import { RELAY_SERVICES, SERVICE_IDS, TOKEN_SERVICES, idsWithLogin, service } from "./services.js";
+import { RELAY_SERVICES, SECRET_SERVICES, SERVICE_IDS, TOKEN_SERVICES, idsWithLogin, service } from "./services.js";
 import { AuthExpiredError, randomToken } from "./util.js";
 
 // 토큰 저장소 Durable Object (wrangler.toml의 TOKENS 바인딩)
@@ -18,12 +19,15 @@ const PROVIDERS = { claude, codex, grok, antigravity };
 const PASTE_LOGIN = idsWithLogin("paste");
 const LOGIN_PAGE = new RegExp(`^/(${PASTE_LOGIN.join("|")})/login$`);
 const PROVIDER_API = new RegExp(`^/api/(${TOKEN_SERVICES.join("|")})/(start|finish|poll|disconnect)$`);
+// GitHub Secret의 쿠키로 GitHub Actions가 조회하는 서비스: 중계 결과 검증과 오류 문구
+const SECRET_RELAY = { gemini: { validate: validateGeminiUsage, errors: GEMINI_ERRORS }, muse: { validate: validateMuseUsage, errors: MUSE_ERRORS } };
+const SECRET_RELAY_PATH = new RegExp(`^/relay/(${SECRET_SERVICES.join("|")})/usage$`);
 const SESSION_COOKIE = "uc_session";
 const SESSION_TTL = 60 * 60 * 24 * 30;
 
 // 갱신 간격(초). 서비스 쪽에 너무 자주 묻지 않도록 정한 값이에요.
 const WIDGET_MAX_AGE = 600; // 위젯이 다시 그려질 때 Claude·Grok·Antigravity 값이 이보다 오래됐으면 새로 조회
-const RELAY_MAX_AGE = 900; // Codex·Gemini 값이 이보다 오래됐으면 GitHub Actions 중계를 요청
+const RELAY_MAX_AGE = 900; // Codex·Gemini·Muse 값이 이보다 오래됐으면 GitHub Actions 중계를 요청
 const RELAY_MIN_GAP = 180; // 중계 요청 사이의 최소 간격
 const LOGIN_TOKEN_KEY = "claudelogin";
 const LOGIN_TOKEN_TTL = 1800;
@@ -122,7 +126,7 @@ async function handle(request, env, ctx) {
       out = await overviewFrom(env, snap);
     }
     if (dispatch) out.codex.dispatch = dispatch;
-    if (dispatch && out.gemini.connected) out.gemini.dispatch = dispatch;
+    for (const id of SECRET_SERVICES) if (dispatch && out[id].connected) out[id].dispatch = dispatch;
     return json(out);
   }
 
@@ -266,8 +270,10 @@ async function overviewFrom(env, snap, { skipLoginToken = false } = {}) {
     if (relayMode && usage && usage.via !== "relay") usage = null;
     out[name] = { connected: snap.connected[name], usage, relay: relayMode };
   }
-  const geminiUsage = snap["usage:gemini"];
-  out.gemini = { connected: geminiUsage?.configured === true, usage: geminiUsage, relay: true };
+  for (const id of SECRET_SERVICES) {
+    const usage = snap[`usage:${id}`];
+    out[id] = { connected: usage?.configured === true, usage, relay: true };
+  }
   // Antigravity는 Cloudflare Secret(로그인 클라이언트 값)이 있어야 연결할 수 있어요.
   out.antigravity.configured = antigravity.isConfigured(env);
   // 로그인 링크에 붙는 1회용 토큰은 Claude·Antigravity가 같이 써요. (하나를 쓰면 다음 조회 때 새로 만들어요)
@@ -291,7 +297,7 @@ async function claudeLoginToken(env, saved) {
   return t;
 }
 
-// ---- 새로고침 시 Codex·Gemini 중계 즉시 실행 ----
+// ---- 새로고침 시 Codex·Gemini·Muse 중계 즉시 실행 ----
 
 // GITHUB_TOKEN(이 레포의 Actions 쓰기 권한만 있는 토큰)이 있으면 워크플로를 바로 실행해요.
 // 연타로 워크플로가 겹치지 않게 3분에 한 번까지만 실행해요.
@@ -299,8 +305,8 @@ async function dispatchRelay(env, snap) {
   snap ??= await snapshot(env);
   const hidden = hiddenOf(snap);
   const wantCodex = snap.connected.codex && !hidden.has("codex");
-  const wantGemini = snap["usage:gemini"]?.configured && !hidden.has("gemini");
-  if (!env.RELAY_SECRET || (!wantCodex && !wantGemini)) return null;
+  const wantSecret = SECRET_SERVICES.some((id) => snap[`usage:${id}`]?.configured && !hidden.has(id));
+  if (!env.RELAY_SECRET || (!wantCodex && !wantSecret)) return null;
   const token = (env.GITHUB_TOKEN || "").trim();
   if (!token) return { started: false, reason: "no_token" };
   const last = Number(snap["dispatch:codex"]) || 0;
@@ -312,7 +318,7 @@ async function dispatchRelay(env, snap) {
     return {
       started: false,
       reason: "error",
-      error: "아직 레포 이름을 몰라요. GitHub → Actions → 'Codex·Gemini 사용량 중계' → Run workflow를 한 번 실행해 주세요.",
+      error: "아직 레포 이름을 몰라요. GitHub → Actions → 'Codex·Gemini·Muse 사용량 중계' → Run workflow를 한 번 실행해 주세요.",
     };
   }
   const res = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/codex-usage.yml/dispatches`, {
@@ -345,11 +351,13 @@ async function dispatchRelay(env, snap) {
 async function refreshRelayIfStale(env, force = false, snap) {
   snap ??= await snapshot(env);
   const xu = snap["usage:codex"];
-  const gu = snap["usage:gemini"];
   const hidden = hiddenOf(snap);
   const staleCodex = snap.connected.codex && !hidden.has("codex") && usesRelay(env, "codex") && age(xu) >= RELAY_MAX_AGE;
-  const staleGemini = gu?.configured && !hidden.has("gemini") && age(gu) >= RELAY_MAX_AGE;
-  if (force || staleCodex || staleGemini) return dispatchRelay(env, snap);
+  const staleSecret = SECRET_SERVICES.some((id) => {
+    const u = snap[`usage:${id}`];
+    return u?.configured && !hidden.has(id) && age(u) >= RELAY_MAX_AGE;
+  });
+  if (force || staleCodex || staleSecret) return dispatchRelay(env, snap);
   return null;
 }
 
@@ -420,14 +428,17 @@ async function widgetData(env, url) {
   });
 }
 
-// ---- GitHub Actions 중계 (Codex·Gemini) ----
+// ---- GitHub Actions 중계 (Codex·Gemini·Muse) ----
 
 async function relay(request, env, pathname) {
   if (!env.RELAY_SECRET) return json({ error: "RELAY_SECRET이 설정되지 않았어요." }, 404);
   const auth = request.headers.get("Authorization") || "";
   if (!(await safeEqual(auth.trim(), `Bearer ${env.RELAY_SECRET.trim()}`))) return json({ error: "unauthorized" }, 401);
 
-  if (pathname === "/relay/gemini/usage" && request.method === "POST") {
+  const secretMatch = pathname.match(SECRET_RELAY_PATH);
+  if (secretMatch && request.method === "POST") {
+    const id = secretMatch[1];
+    const { validate, errors } = SECRET_RELAY[id];
     const text = await request.text();
     if (text.length > 8192) return json({ error: "요청이 너무 커요." }, 413);
     let body;
@@ -435,16 +446,16 @@ async function relay(request, env, pathname) {
     let entry;
     if (body?.ok === true) {
       let usage;
-      try { usage = validateGeminiUsage(body.data); } catch { return json({ error: "잘못된 사용량 형식" }, 400); }
+      try { usage = validate(body.data); } catch { return json({ error: "잘못된 사용량 형식" }, 400); }
       entry = { ...usage, configured: true, ok: true, via: "relay", fetched_at: now() };
-    } else if (body?.ok === false && typeof body.code === "string" && Object.hasOwn(GEMINI_ERRORS, body.code)) {
+    } else if (body?.ok === false && typeof body.code === "string" && Object.hasOwn(errors, body.code)) {
       const configured = body.code !== "not_configured";
-      const previous = configured ? await stateGet(env, "usage:gemini") : null;
+      const previous = configured ? await stateGet(env, `usage:${id}`) : null;
       // 쿠키 삭제 시 이전 계정의 수치를 지워요. 오류 때는 마지막 성공값을 보존해요.
-      entry = { ...(previous || {}), configured, ok: false, via: "relay", error: GEMINI_ERRORS[body.code],
+      entry = { ...(previous || {}), configured, ok: false, via: "relay", error: errors[body.code],
         needs_reconnect: body.code === "auth", error_at: now() };
     } else return json({ error: "잘못된 요청" }, 400);
-    await stateSet(env, "usage:gemini", entry);
+    await stateSet(env, `usage:${id}`, entry);
     const repo = request.headers.get("X-GitHub-Repository") || "";
     if (/^[\w.-]+\/[\w.-]+$/.test(repo) && repo !== (await env.KV.get("github:repo"))) await env.KV.put("github:repo", repo);
     return json({ ok: true });

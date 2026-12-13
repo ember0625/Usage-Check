@@ -31,7 +31,7 @@ Safari의 cookie store 조회 문제는 [Cookie-Editor #361](https://github.com/
 
 1. 아이폰 Safari에서 본인 GitHub 저장소 → Settings → Secrets and variables → Actions → New repository secret을 엽니다.
 2. 이름 `GEMINI_COOKIE`, 값은 내보낸 JSON 또는 Header String **그대로** 등록합니다. 변환·터미널·PC 개발자 도구가 필요하지 않습니다.
-3. Actions → **Codex·Gemini 사용량 중계** → **Run workflow**를 기본 브랜치에서 실행합니다. 기존 `WORKER_URL`, `RELAY_SECRET`이 설정되어 있어야 대시보드에 전송됩니다.
+3. Actions → **Codex·Gemini·Muse 사용량 중계** → **Run workflow**를 기본 브랜치에서 실행합니다. 기존 `WORKER_URL`, `RELAY_SECRET`이 설정되어 있어야 대시보드에 전송됩니다.
 4. 대시보드의 Gemini 수치를 [Gemini 사용량 페이지](https://gemini.google.com/usage)와 비교합니다.
 5. 기존 Scriptable 위젯 스크립트를 대시보드에서 다시 복사합니다.
 
