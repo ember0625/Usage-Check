@@ -75,11 +75,15 @@ const safeShape = (v, depth = 0) => {
   }
   return v === null ? null : typeof v;
 };
+let deploymentId = "";
+try { deploymentId = (await (await fetch(ORIGIN + "/api/client-version", { headers: { Cookie: cookie } })).json()).deploymentId || ""; } catch {}
+console.log("배포 ID 있음:", !!deploymentId);
+const tree = (page) => encodeURIComponent(JSON.stringify(["", { children: page === "/" ? ["__PAGE__", {}] : [page.slice(1), { children: ["__PAGE__", {}] }] }, null, null, true]));
 if (actionId) {
   for (const page of ["/settings", "/"]) {
     const res = await fetch(ORIGIN + page, {
       method: "POST", redirect: "manual",
-      headers: { Cookie: cookie, Accept: "text/x-component", "Content-Type": "text/plain;charset=UTF-8", "Next-Action": actionId, Origin: ORIGIN, Referer: ORIGIN + page, "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1" },
+      headers: { Cookie: cookie, Accept: "text/x-component", "Content-Type": "text/plain;charset=UTF-8", "Next-Action": actionId, "Next-Router-State-Tree": tree(page), ...(deploymentId ? { "x-deployment-id": deploymentId } : {}), "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty", Origin: ORIGIN, Referer: ORIGIN + page, "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1" },
       body: JSON.stringify([{ includeAgreement: false }]),
     });
     const text = await res.text();
