@@ -20,7 +20,7 @@ const isCode = (code) => (e) => e.code === code;
 
 test("normalizes the subscription to a weekly window, plan and top-up tokens only", () => {
   const usage = normalize(parseActionResponse(rsc({ success: true, subscription: subscription() })));
-  assert.deepEqual(usage, { windows: [{ id: "weekly", label: "주간", used_percent: 37.5, resets_at: 1797724994 }], plan: "Power", topup_tokens: 120000000 });
+  assert.deepEqual(usage, { windows: [{ id: "weekly", label: "주간", used_percent: 37.5, resets_at: 1797724994 }], plan: "Power", topup_tokens: 3000000000 });
   assert.equal(JSON.stringify(usage).includes("private"), false);
   // 실제 0%는 유효하고, 추가 토큰이 0이면 빼요.
   const free = normalize({ success: true, subscription: subscription({ usage: { state: "METERED", percentUsed: 0, resetsAt: 1797724994 }, topupBalance: 0 }) });
@@ -119,7 +119,7 @@ test("logged-out cookies report auth; relay sends only normalized data and never
     log: (m) => logs.push(m), error: (m) => logs.push(m),
   });
   assert.equal(code, 0);
-  assert.deepEqual(sent, [{ ok: true, data: { windows: [{ id: "weekly", label: "주간", used_percent: 37.5, resets_at: 1797724994 }], plan: "Power", topup_tokens: 120000000 } }]);
+  assert.deepEqual(sent, [{ ok: true, data: { windows: [{ id: "weekly", label: "주간", used_percent: 37.5, resets_at: 1797724994 }], plan: "Power", topup_tokens: 3000000000 } }]);
   assert.equal(JSON.stringify(sent).includes("private"), false);
   assert.equal(logs.join().includes("private"), false);
 });
@@ -142,7 +142,7 @@ const send = (payload, secret = "test-relay") => mf.dispatchFetch("https://worke
 const dashboard = async () => (await mf.dispatchFetch("https://worker.test/api/usage", { headers: { Cookie: "uc_session=s" } })).json();
 
 test("the Worker stores validated Muse usage, keeps it on errors and clears it when the cookie is removed", async () => {
-  const data = { windows: [{ id: "weekly", label: "주간", used_percent: 37.5, resets_at: 1797724994 }], plan: "Power", topup_tokens: 120000000 };
+  const data = { windows: [{ id: "weekly", label: "주간", used_percent: 37.5, resets_at: 1797724994 }], plan: "Power", topup_tokens: 3000000000 };
   assert.equal((await send({ ok: true, data }, "wrong")).status, 401);
   assert.equal((await send({ ok: true, data: { ...data, windows: [{ ...data.windows[0], used_percent: "37" }] } })).status, 400);
   assert.equal((await send({ ok: true, data: { ...data, secret: "must-not-store" } })).status, 200);
@@ -151,7 +151,7 @@ test("the Worker stores validated Muse usage, keeps it on errors and clears it w
   assert.equal(muse.relay, true);
   assert.equal(muse.usage.windows[0].used_percent, 37.5);
   assert.equal(muse.usage.plan, "Power");
-  assert.equal(muse.usage.topup_tokens, 120000000);
+  assert.equal(muse.usage.topup_tokens, 3000000000);
   assert.equal(JSON.stringify(muse).includes("must-not-store"), false);
 
   assert.equal((await send({ ok: false, code: "auth" })).status, 200);
