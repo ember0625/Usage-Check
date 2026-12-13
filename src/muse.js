@@ -23,6 +23,8 @@ const cleanPlan = (v) => (typeof v === "string" && v.trim() ? v.trim().replace(/
 const cleanReset = (v) => (Number.isSafeInteger(v) && v > 0 && v < MAX_TS ? v : null);
 const cleanTokens = (v) => (Number.isFinite(v) && v >= 0 && v < 1e15 ? Math.floor(v) : null);
 
+const TOKENS_PER_TOPUP_UNIT = 25;
+
 // 서버 액션 응답(RSC 텍스트)에서 { success, subscription } 행을 찾아요.
 export function parseActionResponse(text) {
   if (typeof text !== "string") throw new MuseError("schema");
@@ -49,7 +51,9 @@ export function normalize(result) {
     windows: [{ id: "weekly", label: "주간", used_percent: Math.min(100, pct), resets_at: cleanReset(usage.resetsAt) }],
     plan: cleanPlan(sub.tier?.name),
   };
-  const topup = cleanTokens(sub.topupBalance);
+  // 웹 화면은 topupBalance에 25를 곱해 토큰 수로 보여줘요. (muse.ai 스크립트의 변환과 같아요)
+  const balance = cleanTokens(sub.topupBalance);
+  const topup = balance ? cleanTokens(balance * TOKENS_PER_TOPUP_UNIT) : null;
   if (topup) out.topup_tokens = topup;
   return out;
 }
