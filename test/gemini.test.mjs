@@ -147,8 +147,8 @@ test("temporary malformed response recovers with one bounded retry and safe logs
   assert.equal(logs.join().includes("private"), false);
 });
 
-test("persistent failures stop at two attempts; auth and rate limits are not retried", async () => {
-  for (const [status, code, attempts] of [[200, "schema", 2], [503, "unavailable", 2], [403, "auth", 1], [429, "rate_limit", 1]]) {
+test("persistent failures stop after bounded retries; rate limits are not retried", async () => {
+  for (const [status, code, attempts] of [[200, "schema", 2], [503, "unavailable", 2], [403, "auth", 3], [302, "auth", 3], [429, "rate_limit", 1]]) {
     let calls = 0;
     await assert.rejects(fetchUsageWithRetry("SID=private", {
       fetchImpl: async () => { calls++; return new Response("invalid", { status }); },
@@ -156,6 +156,20 @@ test("persistent failures stop at two attempts; auth and rate limits are not ret
     }), isCode(code));
     assert.equal(calls, attempts);
   }
+});
+
+test("a one-off Google rejection recovers after waiting; logs only a short reason code", async () => {
+  let calls = 0;
+  const logs = [], waits = [];
+  const data = await fetchUsageWithRetry("SID=private", {
+    fetchImpl: async () => (++calls <= 2 ? new Response("", { status: 302, headers: { Location: "https://accounts.google.com/private" } }) : new Response(fixture)),
+    sleep: async (ms) => waits.push(ms), log: (s) => logs.push(s),
+  });
+  assert.equal(calls, 3);
+  assert.deepEqual(waits, [5000, 20000]);
+  assert.equal(data.windows[0].used_percent, 24);
+  assert.match(logs[0], /원인: http_302/);
+  assert.equal(logs.join().includes("private"), false);
 });
 
 test("2026-12 query shape: usage info nested under if_can_see_usage_limits, split into streamed chunks", () => {
