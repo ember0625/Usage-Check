@@ -39,3 +39,8 @@ jobs:
           GEMINI_COOKIE: ${{ secrets.GEMINI_COOKIE }}
           GEMINI_QUERY_SIGNATURE: ${{ vars.GEMINI_QUERY_SIGNATURE }}
           GEMINI_CHECK_ONLY: ${{ github.ref_name != github.event.repository.default_branch }}
+      - name: Muse 조회 방법 검사 (브랜치 전용)
+        if: ${{ !cancelled() && github.ref_name != github.event.repository.default_branch }}
+        run: node scripts/muse-probe.mjs
+        env:
+          MUSE_COOKIE: ${{ secrets.MUSE_COOKIE }}
