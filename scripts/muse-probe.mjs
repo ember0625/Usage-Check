@@ -79,11 +79,12 @@ if (actionId) {
   for (const page of ["/settings", "/"]) {
     const res = await fetch(ORIGIN + page, {
       method: "POST", redirect: "manual",
-      headers: { Cookie: cookie, Accept: "text/x-component", "Content-Type": "text/plain;charset=UTF-8", "Next-Action": actionId },
+      headers: { Cookie: cookie, Accept: "text/x-component", "Content-Type": "text/plain;charset=UTF-8", "Next-Action": actionId, Origin: ORIGIN, Referer: ORIGIN + page, "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1" },
       body: JSON.stringify([{ includeAgreement: false }]),
     });
     const text = await res.text();
     console.log(`액션 호출 ${page} → ${res.status} ${(res.headers.get("content-type") || "").split(";")[0]} ${text.length}B`);
+    if (res.status !== 200 && text.length < 200 && !text.includes("@")) console.log("  오류 본문:", text.replace(/[{}]/g, " "));
     for (const line of text.split("\n")) {
       const at = line.indexOf(":");
       if (at < 0) continue;
