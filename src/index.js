@@ -1,3 +1,4 @@
+import { WorkerEntrypoint } from "cloudflare:workers";
 import * as claude from "./claude.js";
 import * as codex from "./codex.js";
 import * as grok from "./grok.js";
@@ -6,6 +7,7 @@ import { validateUsage as validateGeminiUsage, ERROR_MESSAGES as GEMINI_ERRORS }
 import { validateUsage as validateMuseUsage, ERROR_MESSAGES as MUSE_ERRORS } from "./muse.js";
 import { ICON_SVG, renderPage } from "./page.js";
 import { widgetScript } from "./widget.js";
+import { summarize } from "./summary.js";
 import { tokenStore } from "./tokens.js";
 import { RELAY_SERVICES, SECRET_SERVICES, SERVICE_IDS, TOKEN_SERVICES, idsWithLogin, service } from "./services.js";
 import { AuthExpiredError, randomToken } from "./util.js";
@@ -29,6 +31,7 @@ const SESSION_TTL = 60 * 60 * 24 * 30;
 const WIDGET_MAX_AGE = 600; // 위젯이 다시 그려질 때 Claude·Grok·Antigravity 값이 이보다 오래됐으면 새로 조회
 const RELAY_MAX_AGE = 900; // Codex·Gemini·Muse 값이 이보다 오래됐으면 GitHub Actions 중계를 요청
 const RELAY_MIN_GAP = 180; // 중계 요청 사이의 최소 간격
+const READER_WAIT_MS = 8000; // 다른 Worker가 읽을 때 새 조회를 기다리는 최대 시간(밀리초)
 const LOGIN_TOKEN_KEY = "claudelogin";
 const LOGIN_TOKEN_TTL = 1800;
 
@@ -67,6 +70,21 @@ export default {
     ctx.waitUntil(snapshot(env).then((snap) => Promise.all([refreshAll(env, snap), refreshRelayIfStale(env, false, snap)])));
   },
 };
+
+// 같은 Cloudflare 계정의 다른 Worker가 service binding으로 사용량을 읽는 통로예요.
+// 인터넷에서는 부를 수 없어서 위젯 키가 필요 없어요. 사용률·초기화 시각만 돌려주고 토큰은 주지 않아요.
+export class UsageReader extends WorkerEntrypoint {
+  // refresh: 오래된 값만 새로 조회해요. 오래 걸리면 저장된 값을 먼저 돌려주고 조회는 뒤에서 마쳐요.
+  async read({ refresh = false } = {}) {
+    const data = readWidget(this.env, { refresh });
+    if (!refresh) return summarize(await data);
+    this.ctx.waitUntil(data.catch(() => {}));
+    let timer;
+    const late = new Promise((done) => { timer = setTimeout(done, READER_WAIT_MS, null); });
+    const fresh = await Promise.race([data, late]).finally(() => clearTimeout(timer));
+    return summarize(fresh || (await readWidget(this.env)));
+  }
+}
 
 async function handle(request, env, ctx) {
   const url = new URL(request.url);
@@ -381,15 +399,21 @@ async function widgetData(env, url) {
   const key = await env.KV.get("widget:key");
   const given = url.searchParams.get("key") || "";
   if (!key || !(await safeEqual(given, key))) return json({ error: "unauthorized" }, 401);
+  return json(await readWidget(env, {
+    refresh: url.searchParams.get("refresh") === "1",
+    force: url.searchParams.get("force") === "1",
+  }));
+}
 
+// 위젯에 보여줄 값. Scriptable 위젯(키 확인)과 UsageReader(service binding)가 같이 써요.
+async function readWidget(env, { refresh = false, force = false } = {}) {
   // 위젯이 다시 그려질 때 오래된 값이면 새로 조회해요.
   // 너무 자주 조회하지 않게 Claude·Grok은 10분, Codex·Gemini는 15분 지난 경우에만 해요.
   // 위젯의 새로고침 버튼(force=1)은 이 간격을 무시해요. 중계 요청은 3분 제한이 따로 있어요.
   let relayRefreshing = false;
   let relayDispatch = null;
   let snap = await snapshot(env);
-  if (url.searchParams.get("refresh") === "1") {
-    const force = url.searchParams.get("force") === "1";
+  if (refresh) {
     const hidden = hiddenOf(snap);
     // Cloudflare가 직접 조회하는 서비스(중계가 아닌 것) 중 연결돼 있고, 켜져 있고, 오래된 것만 새로 조회해요.
     const direct = TOKEN_SERVICES.filter((id) => !service(id).relay && snap.connected[id] && !hidden.has(id)
@@ -420,12 +444,12 @@ async function widgetData(env, url) {
       services[id].dispatch = id === "codex" || all[id].connected ? relayDispatch : null;
     }
   }
-  return json({
+  return {
     ...services,
     hidden: all.hidden,
     order: all.order,
     now: all.now,
-  });
+  };
 }
 
 // ---- GitHub Actions 중계 (Codex·Gemini·Muse) ----
