@@ -205,6 +205,7 @@ src/muse.js     Muse 앱 사용량 정규화·중계 입력 검증
 scripts/muse-relay.mjs   Muse 앱 조회 중계 (쿠키는 GitHub Secret)
 src/page.js     대시보드 화면
 src/widget.js   iOS 위젯(Scriptable) 스크립트
+src/summary.js  다른 내 Worker에 주는 요약 (UsageReader, 같은 Cloudflare 계정에서만 읽을 수 있어요)
 scripts/codex-relay.mjs, .github/workflows/codex-usage.yml   Codex 조회 중계 (GitHub Actions)
 ```
 
