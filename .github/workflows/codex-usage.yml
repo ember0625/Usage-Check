@@ -30,7 +30,16 @@ jobs:
         env:
           WORKER_URL: ${{ secrets.WORKER_URL }}
           RELAY_SECRET: ${{ secrets.RELAY_SECRET }}
+      # Google 로그인 쿠키(__Secure-1PSIDTS)는 주기적으로 새로 발급받아야 해요.
+      # 새로 받은 쿠키는 GEMINI_COOKIE에서 만든 키로 암호화해서 캐시에 두고 다음 실행에 써요.
+      - uses: actions/cache/restore@v4
+        if: ${{ !cancelled() }}
+        with:
+          path: .gemini-cache
+          key: gemini-cookie-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: gemini-cookie-
       - name: Gemini 앱 사용량 조회
+        id: gemini
         if: ${{ !cancelled() }}
         run: node scripts/gemini-relay.mjs
         env:
@@ -39,6 +48,11 @@ jobs:
           GEMINI_COOKIE: ${{ secrets.GEMINI_COOKIE }}
           GEMINI_QUERY_SIGNATURE: ${{ vars.GEMINI_QUERY_SIGNATURE }}
           GEMINI_CHECK_ONLY: ${{ github.ref_name != github.event.repository.default_branch }}
+      - uses: actions/cache/save@v4
+        if: ${{ !cancelled() && steps.gemini.outputs.cache_changed == 'true' }}
+        with:
+          path: .gemini-cache
+          key: gemini-cookie-${{ github.run_id }}-${{ github.run_attempt }}
       # Muse 설정 화면의 서버 액션 ID는 배포마다 바뀔 수 있어요. 찾은 ID를 캐시에 두고 다시 써요.
       - uses: actions/cache/restore@v4
         if: ${{ !cancelled() }}
