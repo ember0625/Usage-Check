@@ -1,7 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { normalize, validateUsage, usageUrl } from "../src/gemini.js";
-import { fetchUsage, fetchUsageWithRetry, runRelay } from "../scripts/gemini-relay.mjs";
+import { mkdtempSync, readFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fetchUsage, fetchUsageWithRetry, runRelay, rotateCookie, sealCookie, openCookie, withCookie, cookieValue, reportFailure } from "../scripts/gemini-relay.mjs";
 
 const sample = (pools) => ")]}'\n" + JSON.stringify([{ data: { viewer: { rpcs: { getUsageInfo: { pools } } } }, errors: [{ message: "unrelated private data" }] }]);
 const fixture = sample([
@@ -147,8 +150,8 @@ test("temporary malformed response recovers with one bounded retry and safe logs
   assert.equal(logs.join().includes("private"), false);
 });
 
-test("persistent failures stop after bounded retries; rate limits are not retried", async () => {
-  for (const [status, code, attempts] of [[200, "schema", 2], [503, "unavailable", 2], [403, "auth", 3], [302, "auth", 3], [429, "rate_limit", 1]]) {
+test("persistent failures stop at two attempts; auth (handled by cookie refresh) and rate limits are not retried by waiting", async () => {
+  for (const [status, code, attempts] of [[200, "schema", 2], [503, "unavailable", 2], [403, "auth", 1], [302, "auth", 1], [429, "rate_limit", 1]]) {
     let calls = 0;
     await assert.rejects(fetchUsageWithRetry("SID=private", {
       fetchImpl: async () => { calls++; return new Response("invalid", { status }); },
@@ -158,18 +161,120 @@ test("persistent failures stop after bounded retries; rate limits are not retrie
   }
 });
 
-test("a one-off Google rejection recovers after waiting; logs only a short reason code", async () => {
-  let calls = 0;
-  const logs = [], waits = [];
-  const data = await fetchUsageWithRetry("SID=private", {
-    fetchImpl: async () => (++calls <= 2 ? new Response("", { status: 302, headers: { Location: "https://accounts.google.com/private" } }) : new Response(fixture)),
-    sleep: async (ms) => waits.push(ms), log: (s) => logs.push(s),
-  });
-  assert.equal(calls, 3);
-  assert.deepEqual(waits, [5000, 20000]);
-  assert.equal(data.windows[0].used_percent, 24);
-  assert.match(logs[0], /원인: http_302/);
+// ---- 로그인 쿠키 갱신 ----
+const SECRET = "__Secure-1PSID=private-psid; __Secure-1PSIDTS=private-old-ts; __Secure-3PSIDTS=private-old-ts3; SID=private-sid";
+const rotated = (ts = "private-new-ts") => new Response("", { status: 200, headers: [["Set-Cookie", `__Secure-1PSIDTS=${ts}; Domain=.google.com; Path=/; Secure; HttpOnly`], ["Set-Cookie", "__Secure-3PSIDTS=private-new-ts3; Path=/"]] });
+const tempCache = () => join(mkdtempSync(join(tmpdir(), "gemini-cache-")), "cookie.json");
+
+// 실제 Google을 흉내 내요: 쿠키의 1PSIDTS가 valid 목록에 있을 때만 사용량을 주고, 아니면 401.
+function fakeGoogle({ valid = new Set(), rotateTo = "private-new-ts", rotateStatus = 200, worker = '{"ok":true}' } = {}) {
+  const calls = { usage: [], rotate: [], worker: [] };
+  const fetchImpl = async (url, opts) => {
+    const host = new URL(url).hostname;
+    if (host === "gemini.google.com") {
+      const ts = cookieValue(opts.headers.Cookie, "__Secure-1PSIDTS");
+      calls.usage.push(ts);
+      return valid.has(ts) ? new Response(fixture) : new Response("", { status: 401 });
+    }
+    if (host === "accounts.google.com") {
+      calls.rotate.push(opts.headers.Cookie);
+      if (rotateStatus !== 200) return new Response("", { status: rotateStatus });
+      valid.add(rotateTo);
+      return rotated(rotateTo);
+    }
+    calls.worker.push(JSON.parse(opts.body));
+    return new Response(worker);
+  };
+  return { fetchImpl, calls, valid };
+}
+
+test("cookie helpers replace one cookie and keep the rest", () => {
+  assert.equal(withCookie("a=1; __Secure-1PSIDTS=old; b=2", "__Secure-1PSIDTS", "new"), "a=1; __Secure-1PSIDTS=new; b=2");
+  assert.equal(withCookie("a=1", "x", "y"), "a=1; x=y");
+  assert.equal(cookieValue("a=1; b=2=3", "b"), "2=3");
+  assert.equal(cookieValue("a=1", "b"), null);
+});
+
+test("rotation sends only the two session cookies to Google accounts and masks the new values", async () => {
+  const masked = [];
+  const { fetchImpl, calls } = fakeGoogle();
+  const next = await rotateCookie(SECRET, { fetchImpl, mask: (v) => masked.push(v) });
+  assert.equal(calls.rotate[0], "__Secure-1PSID=private-psid; __Secure-1PSIDTS=private-old-ts");
+  assert.equal(cookieValue(next, "__Secure-1PSIDTS"), "private-new-ts");
+  assert.equal(cookieValue(next, "__Secure-3PSIDTS"), "private-new-ts3");
+  assert.equal(cookieValue(next, "SID"), "private-sid");
+  assert.deepEqual(masked, ["private-new-ts", "private-new-ts3"]);
+  await assert.rejects(rotateCookie("SID=x", { fetchImpl }), (e) => e.code === "auth" && e.reason === "rotate_no_psid");
+  await assert.rejects(rotateCookie(SECRET, { fetchImpl: fakeGoogle({ rotateStatus: 401 }).fetchImpl }), (e) => e.code === "auth" && e.reason === "rotate_401");
+  await assert.rejects(rotateCookie(SECRET, { fetchImpl: async () => new Response("") }), (e) => e.reason === "rotate_no_cookie");
+});
+
+test("cache is encrypted with a key from the secret; another secret cannot open it", () => {
+  const box = sealCookie(SECRET, "__Secure-1PSID=private-psid; __Secure-1PSIDTS=private-new-ts", 100);
+  assert.equal(JSON.stringify(box).includes("private"), false);
+  assert.deepEqual(openCookie(SECRET, box), { header: "__Secure-1PSID=private-psid; __Secure-1PSIDTS=private-new-ts", at: 100 });
+  assert.equal(openCookie(SECRET + "x", box), null);
+  assert.equal(openCookie(SECRET, { ...box, ct: Buffer.from("tampered").toString("base64") }), null);
+  assert.equal(openCookie(SECRET, null), null);
+});
+
+test("expired session cookie: refresh, report usage, and save the refreshed cookie for the next run", async () => {
+  const cacheFile = tempCache();
+  const logs = [];
+  const google = fakeGoogle();
+  const code = await runRelay({ GEMINI_COOKIE: SECRET, RELAY_SECRET: "relay", WORKER_URL: "https://worker.example" },
+    { fetchImpl: google.fetchImpl, log: (m) => logs.push(m), error: (m) => logs.push(m), cacheFile, now: 1000 });
+  assert.equal(code, 0);
+  assert.deepEqual(google.calls.usage, ["private-old-ts", "private-new-ts"]);
+  assert.equal(google.calls.worker[0].ok, true);
+  assert.equal(openCookie(SECRET, JSON.parse(readFileSync(cacheFile, "utf8"))).header.includes("__Secure-1PSIDTS=private-new-ts"), true);
+  assert.equal(JSON.stringify({ logs, worker: google.calls.worker }).includes("private"), false);
+  assert.match(logs.join("\n"), /원인: http_401/);
+
+  // 다음 실행: 캐시의 갱신된 쿠키를 바로 써요. (Secret 쿠키는 여전히 만료 상태)
+  const next = fakeGoogle({ valid: new Set(["private-new-ts"]) });
+  assert.equal(await runRelay({ GEMINI_COOKIE: SECRET, RELAY_SECRET: "relay", WORKER_URL: "https://worker.example" },
+    { fetchImpl: next.fetchImpl, log: () => {}, error: () => {}, cacheFile, now: 1000 + 1800 }), 0);
+  assert.deepEqual(next.calls.usage, ["private-new-ts"]);
+  assert.equal(next.calls.rotate.length, 0);
+
+  // 2시간이 지나면 거부되기 전에 미리 갱신해요.
+  const later = fakeGoogle({ valid: new Set(["private-new-ts"]), rotateTo: "private-newer-ts" });
+  assert.equal(await runRelay({ GEMINI_COOKIE: SECRET, RELAY_SECRET: "relay", WORKER_URL: "https://worker.example" },
+    { fetchImpl: later.fetchImpl, log: () => {}, error: () => {}, cacheFile, now: 1000 + 7 * 3600 }), 0);
+  assert.equal(later.calls.rotate.length, 1);
+  assert.equal(openCookie(SECRET, JSON.parse(readFileSync(cacheFile, "utf8"))).header.includes("private-newer-ts"), true);
+});
+
+test("a stale cache falls back to the secret cookie; a newly registered secret ignores the old cache", async () => {
+  const cacheFile = tempCache();
+  const google = fakeGoogle({ valid: new Set(["private-old-ts"]) });
+  // 캐시는 다른(예전) Secret으로 암호화돼 있어 풀 수 없어요.
+  const { writeFileSync } = await import("node:fs");
+  writeFileSync(cacheFile, JSON.stringify(sealCookie("old secret", "__Secure-1PSID=x; __Secure-1PSIDTS=private-cached", 0)));
+  assert.equal(await runRelay({ GEMINI_COOKIE: SECRET, RELAY_SECRET: "relay", WORKER_URL: "https://worker.example" },
+    { fetchImpl: google.fetchImpl, log: () => {}, error: () => {}, cacheFile, now: 50 }), 0);
+  assert.equal(google.calls.usage[0], "private-old-ts");
+});
+
+test("a truly signed-out cookie still fails once; repeats of the same error end the run without a failure", async () => {
+  const cacheFile = tempCache();
+  const logs = [];
+  const google = fakeGoogle({ rotateStatus: 401 });
+  const code = await runRelay({ GEMINI_COOKIE: SECRET, RELAY_SECRET: "relay", WORKER_URL: "https://worker.example" },
+    { fetchImpl: google.fetchImpl, log: (m) => logs.push(m), error: (m) => logs.push(m), cacheFile });
+  assert.equal(code, 1);
+  assert.deepEqual(google.calls.worker, [{ ok: false, code: "auth" }]);
+  assert.equal(existsSync(cacheFile), false);
+  assert.match(logs.join("\n"), /rotate_401/);
   assert.equal(logs.join().includes("private"), false);
+
+  const again = fakeGoogle({ rotateStatus: 401, worker: '{"ok":true,"repeat":true}' });
+  const quiet = [];
+  assert.equal(await runRelay({ GEMINI_COOKIE: SECRET, RELAY_SECRET: "relay", WORKER_URL: "https://worker.example" },
+    { fetchImpl: again.fetchImpl, log: (m) => quiet.push(m), error: (m) => quiet.push(m), cacheFile }), 0);
+  assert.match(quiet.at(-1), /^::warning::/);
+  assert.equal(reportFailure("x", {}, { log: () => {}, error: () => {} }), 1);
 });
 
 test("2026-12 query shape: usage info nested under if_can_see_usage_limits, split into streamed chunks", () => {

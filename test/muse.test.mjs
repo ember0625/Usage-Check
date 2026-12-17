@@ -154,6 +154,11 @@ test("the Worker stores validated Muse usage, keeps it on errors and clears it w
   assert.equal(muse.usage.topup_tokens, 3000000000);
   assert.equal(JSON.stringify(muse).includes("must-not-store"), false);
 
+  const first = await send({ ok: false, code: "auth" });
+  assert.equal(first.status, 200);
+  assert.deepEqual(await first.json(), { ok: true, repeat: false }, "the first failure is reported as new");
+  assert.deepEqual(await (await send({ ok: false, code: "auth" })).json(), { ok: true, repeat: true }, "the same error again is a repeat");
+  assert.deepEqual(await (await send({ ok: false, code: "unavailable" })).json(), { ok: true, repeat: false }, "a different error is new");
   assert.equal((await send({ ok: false, code: "auth" })).status, 200);
   muse = (await dashboard()).muse;
   assert.equal(muse.usage.ok, false);

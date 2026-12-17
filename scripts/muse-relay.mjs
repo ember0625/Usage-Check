@@ -157,6 +157,7 @@ export async function runRelay(env = process.env, { fetchImpl = fetch, log = con
     try { payload = { ok: true, data: await fetchUsage(cookie, { fetchImpl, onCache }) }; }
     catch (err) { payload = { ok: false, code: err instanceof MuseError ? err.code : "unavailable" }; }
   }
+  let result;
   try {
     const response = await fetchImpl(`${origin}/relay/muse/usage`, {
       method: "POST", redirect: "manual", signal: AbortSignal.timeout(20000),
@@ -164,9 +165,12 @@ export async function runRelay(env = process.env, { fetchImpl = fetch, log = con
       body: JSON.stringify(payload),
     });
     if (!response.ok) { error(`Muse 결과 전송 실패 (HTTP ${response.status}). Worker 배포와 RELAY_SECRET을 확인해 주세요.`); return finish(1); }
+    result = await response.json().catch(() => ({}));
   } catch { error("Worker에 Muse 결과를 전송하지 못했어요."); return finish(1); }
   if (payload.ok) { log("Muse 사용량을 올렸어요."); return finish(0); }
   if (payload.code === "not_configured") { log("Muse가 설정되지 않았어요."); return finish(0); }
+  // 같은 오류가 이미 대시보드에 표시돼 있으면 실행을 실패로 끝내지 않아요. (GitHub 실패 메일은 처음 한 번만)
+  if (result?.repeat === true) { log(`::warning::${ERROR_MESSAGES[payload.code]} (이미 알린 오류라 실행은 성공으로 끝내요)`); return finish(0); }
   error(ERROR_MESSAGES[payload.code]);
   return finish(1);
 }

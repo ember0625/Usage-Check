@@ -444,6 +444,7 @@ async function relay(request, env, pathname) {
     let body;
     try { body = JSON.parse(text); } catch { return json({ error: "잘못된 요청" }, 400); }
     let entry;
+    let repeat = false;
     if (body?.ok === true) {
       let usage;
       try { usage = validate(body.data); } catch { return json({ error: "잘못된 사용량 형식" }, 400); }
@@ -454,11 +455,13 @@ async function relay(request, env, pathname) {
       // 쿠키 삭제 시 이전 계정의 수치를 지워요. 오류 때는 마지막 성공값을 보존해요.
       entry = { ...(previous || {}), configured, ok: false, via: "relay", error: errors[body.code],
         needs_reconnect: body.code === "auth", error_at: now() };
+      // 같은 오류가 이미 저장돼 있으면 중계 작업이 실행을 실패로 끝내지 않게 알려줘요. (실패 메일은 처음 한 번만)
+      repeat = previous?.ok === false && previous.error === entry.error;
     } else return json({ error: "잘못된 요청" }, 400);
     await stateSet(env, `usage:${id}`, entry);
     const repo = request.headers.get("X-GitHub-Repository") || "";
     if (/^[\w.-]+\/[\w.-]+$/.test(repo) && repo !== (await env.KV.get("github:repo"))) await env.KV.put("github:repo", repo);
-    return json({ ok: true });
+    return json({ ok: true, repeat });
   }
 
   if (pathname === "/relay/codex/token" && request.method === "GET") {
