@@ -2,7 +2,7 @@ import * as claude from "./claude.js";
 import * as codex from "./codex.js";
 import * as grok from "./grok.js";
 import * as antigravity from "./antigravity.js";
-import { validateUsage as validateGeminiUsage, ERROR_MESSAGES as GEMINI_ERRORS } from "./gemini.js";
+import { validateUsage as validateGeminiUsage, ERROR_MESSAGES as GEMINI_ERRORS, PHONE_ERROR_MESSAGES as GEMINI_PHONE_ERRORS, usageFromPhone as geminiFromPhone } from "./gemini.js";
 import { validateUsage as validateMuseUsage, ERROR_MESSAGES as MUSE_ERRORS } from "./muse.js";
 import { ICON_SVG, renderPage } from "./page.js";
 import { widgetScript } from "./widget.js";
@@ -84,6 +84,7 @@ async function handle(request, env, ctx) {
   if (pathname === "/manifest.webmanifest") return manifest();
   if (pathname.startsWith("/relay/")) return relay(request, env, pathname);
   if (pathname === "/api/widget" && request.method === "GET") return widgetData(env, url);
+  if (pathname === "/api/widget/gemini" && request.method === "POST") return widgetGemini(request, env, url);
 
   const authed = await isAuthed(request, env);
 
@@ -305,7 +306,7 @@ async function dispatchRelay(env, snap) {
   snap ??= await snapshot(env);
   const hidden = hiddenOf(snap);
   const wantCodex = snap.connected.codex && !hidden.has("codex");
-  const wantSecret = SECRET_SERVICES.some((id) => snap[`usage:${id}`]?.configured && !hidden.has(id));
+  const wantSecret = SECRET_SERVICES.some((id) => snap[`usage:${id}`]?.configured && !fromPhone(snap[`usage:${id}`]) && !hidden.has(id));
   if (!env.RELAY_SECRET || (!wantCodex && !wantSecret)) return null;
   const token = (env.GITHUB_TOKEN || "").trim();
   if (!token) return { started: false, reason: "no_token" };
@@ -355,10 +356,15 @@ async function refreshRelayIfStale(env, force = false, snap) {
   const staleCodex = snap.connected.codex && !hidden.has("codex") && usesRelay(env, "codex") && age(xu) >= RELAY_MAX_AGE;
   const staleSecret = SECRET_SERVICES.some((id) => {
     const u = snap[`usage:${id}`];
-    return u?.configured && !hidden.has(id) && age(u) >= RELAY_MAX_AGE;
+    return u?.configured && !fromPhone(u) && !hidden.has(id) && age(u) >= RELAY_MAX_AGE;
   });
   if (force || staleCodex || staleSecret) return dispatchRelay(env, snap);
   return null;
+}
+
+// 아이폰 위젯이 직접 조회해 올리는 값이면 GitHub 중계를 기다리거나 요청하지 않아요. (Gemini)
+function fromPhone(u) {
+  return u?.via === "phone";
 }
 
 // 마지막으로 조회(성공 또는 실패)한 뒤 지난 시간(초)
@@ -415,7 +421,8 @@ async function widgetData(env, url) {
   for (const id of SERVICE_IDS) {
     services[id] = pick(all[id]);
     // 중계 서비스는 GitHub Actions가 조회 중인지와 중계 요청 결과도 알려줘요.
-    if (RELAY_SERVICES.includes(id)) {
+    if (id === "gemini") services[id].source = all[id].usage?.via || null;
+    if (RELAY_SERVICES.includes(id) && !fromPhone(all[id].usage)) {
       services[id].refreshing = (relayRefreshing && all[id].connected) || pending(all[id]);
       services[id].dispatch = id === "codex" || all[id].connected ? relayDispatch : null;
     }
@@ -426,6 +433,41 @@ async function widgetData(env, url) {
     order: all.order,
     now: all.now,
   });
+}
+
+// 아이폰 위젯이 Scriptable 브라우저 안에서 조회한 Gemini 사용량을 받아요. (위젯 키로 확인)
+// Google 로그인 쿠키는 아이폰 밖으로 나오지 않고, 여기엔 사용률·초기화 시각 또는 정해진 오류 코드만 와요.
+async function widgetGemini(request, env, url) {
+  const key = await env.KV.get("widget:key");
+  if (!key || !(await safeEqual(url.searchParams.get("key") || "", key))) return json({ error: "unauthorized" }, 401);
+  const text = await request.text();
+  if (text.length > 8192) return json({ error: "요청이 너무 커요." }, 413);
+  let body;
+  try { body = JSON.parse(text); } catch { return json({ error: "잘못된 요청" }, 400); }
+  let entry;
+  if (body?.ok === true) {
+    let usage;
+    try { usage = geminiFromPhone(body.pools); }
+    catch (err) {
+      // 풀은 왔지만 한도 값이 없으면 오류로 저장해요. 형식이 틀린 요청은 거절해요.
+      if (err?.code !== "no_quota") return json({ error: "잘못된 사용량 형식" }, 400);
+      body = { ok: false, code: "no_quota" };
+    }
+    if (usage) entry = { ...usage, configured: true, ok: true, via: "phone", fetched_at: now() };
+  }
+  if (!entry) {
+    if (body?.ok !== false || typeof body.code !== "string" || !Object.hasOwn(GEMINI_PHONE_ERRORS, body.code)) return json({ error: "잘못된 요청" }, 400);
+    const previous = await stateGet(env, "usage:gemini");
+    // 오류 때는 마지막 성공값을 보존해요.
+    entry = { ...(previous || {}), configured: true, ok: false, via: "phone", error: GEMINI_PHONE_ERRORS[body.code],
+      needs_reconnect: body.code === "auth", error_at: now() };
+  }
+  await stateSet(env, "usage:gemini", entry);
+  return json({ ok: true, gemini: {
+    connected: true, ok: entry.ok, source: "phone",
+    fetched_at: entry.fetched_at ?? null, error_at: entry.error_at ?? null,
+    windows: (entry.windows || []).map(({ label, used_percent, resets_at }) => ({ label, used_percent, resets_at })),
+  } });
 }
 
 // ---- GitHub Actions 중계 (Codex·Gemini·Muse) ----
@@ -439,6 +481,11 @@ async function relay(request, env, pathname) {
   if (secretMatch && request.method === "POST") {
     const id = secretMatch[1];
     const { validate, errors } = SECRET_RELAY[id];
+    // 아이폰 위젯이 Gemini를 조회하기 시작하면 GitHub(쿠키 방식) 결과는 받지 않아요. 실패 메일도 보내지 않게 반복으로 알려요.
+    if (fromPhone(await stateGet(env, `usage:${id}`))) {
+      await request.body?.cancel();
+      return json({ ok: true, repeat: true, ignored: true });
+    }
     const text = await request.text();
     if (text.length > 8192) return json({ error: "요청이 너무 커요." }, 413);
     let body;

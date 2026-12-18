@@ -605,16 +605,28 @@ function renderSecretCard(name, card, s) {
   if (s.connected && u && u.topup_tokens > 0) foot.append(el("span", { class: "meta" }, "추가 토큰 " + tokenCount(u.topup_tokens) + " 남음"));
   const meta = [];
   if (u && u.fetched_at) meta.push("최근 갱신: " + ago(u.fetched_at));
-  if (s.connected) meta.push("GitHub Actions로 갱신");
+  // Gemini는 아이폰 위젯(Scriptable 브라우저)이 직접 조회해 올려요.
+  const phone = u && u.via === "phone";
+  if (s.connected) meta.push(phone ? "아이폰 위젯으로 갱신" : "GitHub Actions로 갱신");
   if (meta.length) foot.append(el("span", { class: "meta" }, meta.join(" · ")));
   // 로그인 만료 안내는 쿠키를 바꾸는 방법까지 담고 있어서 그대로 보여줘요.
   if (u && !u.ok && s.connected) foot.append(el("span", { class: "err" }, u.needs_reconnect ? u.error : "갱신 실패: " + (u.error || "")));
-  const stale = s.connected && u && relayStaleNote(u);
-  if (stale) foot.append(stale);
-  const waiting = relayWaitNote(name);
-  if (waiting) foot.append(waiting);
-  if (!s.connected || (u && u.needs_reconnect)) {
-    foot.append(el("p", { class: "note" }, "GitHub의 " + info.secret + "를 등록·갱신한 뒤 'Codex·Gemini·Muse 사용량 중계'를 실행하세요. 로그인 쿠키는 채팅에 보내지 마세요."));
+  if (phone) {
+    const last = Math.max(u.fetched_at || 0, u.error_at || 0);
+    if (last && Date.now() / 1000 - last > 2 * 3600) {
+      foot.append(el("span", { class: "err" }, "아이폰 위젯이 " + ago(last) + " 이후로 Gemini를 조회하지 않았어요. 홈 화면에 위젯이 있는지 확인해 주세요."));
+    }
+    if (u.needs_reconnect) foot.append(el("p", { class: "note" }, "Scriptable 앱에서 위젯 스크립트를 직접 실행하면 Google 로그인 화면이 떠요."));
+  } else {
+    const stale = s.connected && u && relayStaleNote(u);
+    if (stale) foot.append(stale);
+    const waiting = relayWaitNote(name);
+    if (waiting) foot.append(waiting);
+    if (name === "gemini") {
+      foot.append(el("p", { class: "note" }, "Gemini는 아이폰 위젯이 조회해요. 아래 'iOS 위젯'에서 스크립트를 다시 복사해 Scriptable에 붙여넣고, 앱에서 한 번 실행해 Google에 로그인하세요."));
+    } else if (!s.connected || (u && u.needs_reconnect)) {
+      foot.append(el("p", { class: "note" }, "GitHub의 " + info.secret + "를 등록·갱신한 뒤 'Codex·Gemini·Muse 사용량 중계'를 실행하세요. 로그인 쿠키는 채팅에 보내지 마세요."));
+    }
   }
   foot.append(el("a", { class: "text-btn", href: info.docs, target: "_blank", rel: "noopener noreferrer" }, info.docsLabel));
   foot.append(el("a", { class: "text-btn", href: info.site, target: "_blank", rel: "noopener noreferrer" }, info.siteLabel));

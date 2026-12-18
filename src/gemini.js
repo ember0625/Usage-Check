@@ -59,6 +59,14 @@ export function normalize(text) {
       [7, 16].includes(e?.extensions?.status?.code) && Array.isArray(e.path) && e.path.includes("getUsageInfo")));
     throw new GeminiError(denied ? "auth" : "schema");
   }
+  const windows = windowsFromPools(pools);
+  if (!windows.length) throw new GeminiError("no_quota");
+  // 원본 응답에는 계정 정보가 있을 수 있으므로 사용량 필드만 반환해요.
+  return { windows };
+}
+
+// 사용량 풀(pool) 목록을 5시간·주간 한도로 바꿔요. (GitHub 중계와 아이폰 위젯이 같은 규칙을 써요)
+export function windowsFromPools(pools) {
   const windows = [];
   for (const [id, label] of [["GXU_FIVE_HOURLY", "5시간"], ["GXU_WEEKLY", "주간"]]) {
     // getUsageInfo가 여러 번 올 수 있어서(추가 사용량 분기 등) 값이 있는 쪽을 먼저 써요.
@@ -70,9 +78,29 @@ export function normalize(text) {
     const reset = typeof rawReset === "string" && /^\d{4}-\d{2}-\d{2}T/.test(rawReset) ? Date.parse(rawReset) : NaN;
     windows.push({ id, label, used_percent: Math.min(100, value * 100), resets_at: Number.isFinite(reset) ? Math.floor(reset / 1000) : null });
   }
+  return windows;
+}
+
+// ---- 아이폰 위젯(Scriptable 브라우저)이 보낸 사용량 ----
+// 위젯은 Gemini 페이지 안에서 조회한 응답에서 풀의 종류·사용률·초기화 시각만 뽑아 보내요.
+export const PHONE_ERROR_MESSAGES = {
+  auth: "Scriptable의 Google 로그인이 풀렸어요. Scriptable 앱에서 위젯 스크립트를 한 번 직접 실행해 다시 로그인해 주세요.",
+  unavailable: "아이폰에서 Gemini에 연결하지 못했어요. 다음 위젯 갱신 때 다시 시도해요.",
+  schema: ERROR_MESSAGES.schema,
+  no_quota: ERROR_MESSAGES.no_quota,
+};
+
+export function usageFromPhone(pools) {
+  if (!Array.isArray(pools) || pools.length > 20) throw new GeminiError("schema");
+  const text = (v) => (typeof v === "string" && v.length <= 40 ? v : undefined);
+  const clean = pools.map((p) => ({
+    poolType: text(p?.poolType),
+    percentageUsed: typeof p?.percentageUsed === "number" ? p.percentageUsed : undefined,
+    gxu: { windowRefreshesAt: text(p?.windowRefreshesAt) },
+  }));
+  const windows = windowsFromPools(clean);
   if (!windows.length) throw new GeminiError("no_quota");
-  // 원본 응답에는 계정 정보가 있을 수 있으므로 사용량 필드만 반환해요.
-  return { windows };
+  return validateUsage({ windows });
 }
 
 // 중계 서버가 보낸 자료도 다시 검증하고 허용한 필드만 저장해요.
