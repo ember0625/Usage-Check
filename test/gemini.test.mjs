@@ -246,6 +246,18 @@ test("expired session cookie: refresh, report usage, and save the refreshed cook
   assert.equal(openCookie(SECRET, JSON.parse(readFileSync(cacheFile, "utf8"))).header.includes("private-newer-ts"), true);
 });
 
+test("a signed-out answer (HTTP 200, permission denied) does not trigger cookie refresh", async () => {
+  const denied = JSON.stringify([{ data: { viewer: { if_can_see_usage_limits: { rpcs: { getUsageInfo: null } } } }, errors: [{ path: ["viewer", "if_can_see_usage_limits", "rpcs", "getUsageInfo"], extensions: { status: { code: 7 } } }] }]);
+  let rotations = 0;
+  const logs = [];
+  await assert.rejects(runRelay({ GEMINI_CHECK_ONLY: "true", GEMINI_COOKIE: SECRET }, {
+    fetchImpl: async (url) => (new URL(url).hostname === "accounts.google.com" ? (rotations++, rotated()) : new Response(denied)),
+    log: (m) => logs.push(m), error: (m) => logs.push(m), cacheFile: tempCache(),
+  }).then((code) => { if (code !== 1) throw new Error("expected failure"); throw Object.assign(new Error("failed as expected"), { code: "ok" }); }), (e) => e.code === "ok");
+  assert.equal(rotations, 0);
+  assert.match(logs.join("\n"), /원인: graphql/);
+});
+
 test("a stale cache falls back to the secret cookie; a newly registered secret ignores the old cache", async () => {
   const cacheFile = tempCache();
   const google = fakeGoogle({ valid: new Set(["private-old-ts"]) });

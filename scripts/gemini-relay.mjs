@@ -190,6 +190,9 @@ export async function fetchFreshUsage(raw, { fetchImpl = fetch, signature, sleep
     } catch (err) {
       if (!(err instanceof GeminiError) || err.code !== "auth") throw err;
       lastErr = err;
+      // 갱신은 낡은 세션 쿠키(401·리다이렉트·로그인 화면)에만 효과가 있어요.
+      // 요청은 받아들였지만 로그인 안 된 계정으로 답한 경우(graphql)엔 갱신하지 않아요.
+      if (err.reason === "graphql") { log(`Gemini가 로그인되지 않은 계정으로 응답했어요 (원인: graphql${at === null ? "" : ", 갱신해 둔 쿠키"}).`); continue; }
       log(`Gemini 요청이 거부됐어요 (원인: ${err.reason || "auth"}${at === null ? "" : ", 갱신해 둔 쿠키"}). 로그인 쿠키를 갱신해 다시 시도합니다.`);
     }
     let rotated;
