@@ -27,7 +27,8 @@ async function queryInPage() {
     } catch (e) {
       completion(JSON.stringify({ host, status: 0, text: "" }));
     }
-  })()`, true);
+  })();
+  0;`, true); // 마지막 값이 Promise면 Scriptable이 받을 수 없어서 숫자로 끝내요. 결과는 completion()으로 받아요.
   try { return JSON.parse(raw); } catch { return { host: "", status: 0, text: "" }; }
 }
 
