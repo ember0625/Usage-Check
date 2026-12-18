@@ -84,7 +84,8 @@ async function queryInPage() {
     } catch (e) {
       completion(JSON.stringify({ host, status: 0, text: "" }));
     }
-  })()`, true);
+  })();
+  0;`, true);
   try {
     return JSON.parse(raw);
   } catch {

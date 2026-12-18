@@ -21,6 +21,8 @@ async function simulate({ loggedIn = false, loginWorks = true, choice = 0 } = {}
     async evaluateJavaScript(js, useCallback) {
       assert.equal(useCallback, true);
       assert.ok(js.includes("credentials: \"same-origin\""));
+      // WKWebView는 마지막 식의 값이 Promise면 "지원되지 않는 유형" 오류를 내요.
+      assert.match(js.trim(), /\n\s*0;$/);
       return JSON.stringify(session ? { host: "gemini.google.com", status: 200, text: usage } : { host: "accounts.google.com", status: 200, text: "<html>" });
     }
   }
