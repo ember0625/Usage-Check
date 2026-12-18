@@ -30,7 +30,7 @@ test("phone pools use the same window rules as the GitHub relay and drop everyth
 
 // ---- 위젯 스크립트 (Scriptable 흉내) ----
 // WebView 안의 페이지 코드는 실제로 실행해 봐요. (여러 겹 템플릿의 이스케이프 실수를 잡기 위해)
-async function runWidget({ data, page = { host: "gemini.google.com", status: 200, text: usageResponse }, runsInWidget = true, login = () => {} } = {}) {
+async function runWidget({ data, page = { host: "gemini.google.com", status: 200, text: usageResponse }, runsInWidget = true, login = () => {}, keychain = new Map() } = {}) {
   const posts = [], loaded = [], alerts = [];
   let presented = 0;
   class Stack {
@@ -88,6 +88,7 @@ async function runWidget({ data, page = { host: "gemini.google.com", status: 200
     DateFormatter: class { string() { return ""; } }, Font: new Proxy({}, { get: () => () => ({}) }),
     SFSymbol: { named: () => ({ image: {}, applyFont() {} }) },
     Timer: { schedule() {} },
+    Keychain: { contains: (k) => keychain.has(k), get: (k) => keychain.get(k), set: (k, v) => { keychain.set(k, v); } },
     WebView, Alert, Request,
   };
   await runInNewContext("(async () => {" + widgetScript("https://example.test", "wkey") + "})()", context);
@@ -117,11 +118,33 @@ test("widget waits 15 minutes between phone lookups and skips a hidden Gemini", 
   assert.equal(hidden.loaded.length, 0);
 });
 
-test("signed out: the widget reports auth without prompting; the app run opens Google sign-in and retries", async () => {
+test("a failing home-screen widget retries at most every 15 minutes", async () => {
+  const keychain = new Map();
+  const failing = { host: "accounts.google.com", status: 200, text: "<html>" };
+  const stale = { gemini: { connected: true, ok: true, source: "phone", fetched_at: now() - 3 * 3600 } };
+  const first = await runWidget({ data: stale, page: failing, keychain });
+  assert.equal(first.loaded.length, 1);
+  const second = await runWidget({ data: stale, page: failing, keychain });
+  assert.equal(second.loaded.length, 0);
+  keychain.set("usage-check.gemini.widget-try", String(now() - 16 * 60));
+  const later = await runWidget({ data: stale, page: failing, keychain });
+  assert.equal(later.loaded.length, 1);
+  assert.equal(first.posts.length + later.posts.length, 0);
+  // 앱에서 실행하면 기다리지 않고 바로 조회해요.
+  const app = await runWidget({ data: stale, runsInWidget: false, keychain });
+  assert.equal(app.posts[0].body.ok, true);
+});
+
+test("signed out: the home-screen widget keeps the last value; the app run reports it and opens Google sign-in", async () => {
+  // 홈 화면 위젯은 앱과 로그인이 따로일 수 있어서 실패를 올리지 않아요.
   const outPage = { host: "gemini.google.com", status: 200, text: signedOut };
   const widget = await runWidget({ data: { gemini: {} }, page: outPage });
-  assert.deepEqual(widget.posts[0].body, { ok: false, code: "auth" });
+  assert.equal(widget.loaded.length, 1);
+  assert.equal(widget.posts.length, 0);
   assert.equal(widget.presented, 0);
+
+  const declined = await runWidget({ data: { gemini: {} }, page: outPage, runsInWidget: false, login: () => {} });
+  assert.deepEqual(declined.posts.at(-1).body, { ok: false, code: "auth" });
 
   let signedIn = false;
   const app = await runWidget({ data: { gemini: {} }, runsInWidget: false, login: () => { signedIn = true; },

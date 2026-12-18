@@ -88,6 +88,12 @@ const GEMINI_API = ${JSON.stringify(`${origin}/api/widget/gemini?key=${key}`)};
 const GEMINI_PAGE = "https://gemini.google.com/usage";
 const GEMINI_QUERY = ${JSON.stringify(usageUrl())};
 const GEMINI_EVERY = 15 * 60; // 위젯은 15분에 한 번만 조회해요. (새로고침 버튼·앱에서 실행은 바로)
+// 홈 화면 위젯이 마지막으로 조회를 시도한 시각. 실패해도 15분에 한 번만 다시 시도하게 Keychain에 적어 둬요.
+const GEMINI_TRY = "usage-check.gemini.widget-try";
+
+function widgetTriedAt() {
+  try { return Keychain.contains(GEMINI_TRY) ? Number(Keychain.get(GEMINI_TRY)) || 0 : 0; } catch (e) { return 0; }
+}
 
 function withTimeout(promise, ms) {
   return Promise.race([promise, new Promise((resolve) => Timer.schedule(ms, false, () => resolve(null)))]);
@@ -156,6 +162,11 @@ async function syncGemini(data, { force = false, interactive = false } = {}) {
   const g = data.gemini || {};
   const last = Math.max(g.fetched_at || 0, g.error_at || 0);
   if (!force && g.source === "phone" && Date.now() / 1000 - last < GEMINI_EVERY) return;
+  const background = config.runsInWidget;
+  if (background) {
+    if (Date.now() / 1000 - widgetTriedAt() < GEMINI_EVERY) return;
+    try { Keychain.set(GEMINI_TRY, String(Math.floor(Date.now() / 1000))); } catch (e) {}
+  }
   let result;
   try {
     result = await geminiInPage();
@@ -163,6 +174,9 @@ async function syncGemini(data, { force = false, interactive = false } = {}) {
   } catch (e) {
     result = { code: "unavailable" };
   }
+  // 홈 화면 위젯은 앱과 따로 실행돼서 앱의 Google 로그인이 안 보일 수 있어요.
+  // 그래서 위젯에서 실패하면 서버에 올리지 않고 마지막 값을 그대로 둬요. (로그인 만료는 앱에서 실행할 때 알려요)
+  if (background && !result.pools) return;
   try {
     const r = new Request(GEMINI_API);
     r.method = "POST";

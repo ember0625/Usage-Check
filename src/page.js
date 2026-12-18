@@ -614,7 +614,8 @@ function renderSecretCard(name, card, s) {
   if (phone) {
     const last = Math.max(u.fetched_at || 0, u.error_at || 0);
     if (last && Date.now() / 1000 - last > 2 * 3600) {
-      foot.append(el("span", { class: "err" }, "아이폰 위젯이 " + ago(last) + " 이후로 Gemini를 조회하지 않았어요. 홈 화면에 위젯이 있는지 확인해 주세요."));
+      // 홈 화면 위젯은 백그라운드에서 조회하지 못할 때가 있어서 오류가 아니라 안내로 보여줘요.
+      foot.append(el("p", { class: "note" }, "아이폰에서 " + ago(last) + " 조회한 값이에요. 위젯의 새로고침을 누르거나 Scriptable 앱에서 스크립트를 실행하면 바로 갱신돼요."));
     }
     if (u.needs_reconnect) foot.append(el("p", { class: "note" }, "Scriptable 앱에서 위젯 스크립트를 직접 실행하면 Google 로그인 화면이 떠요."));
   } else {
