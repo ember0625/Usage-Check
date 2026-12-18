@@ -9,7 +9,7 @@ Claude·Codex·Gemini·Muse 앱의 **사용 한도(5시간·주간)를 휴대폰
 |---|---|
 | **Claude** (Pro/Max) | 5시간 한도, 주간 한도. 앱·웹·Claude Code 사용량이 모두 합쳐진 값이에요 |
 | **Codex** (ChatGPT 플랜) | Codex 5시간·주간 한도 (CLI·클라우드·IDE 공용). ChatGPT 일반 채팅 한도는 아니에요 |
-| **Gemini 앱** | 앱의 5시간·주간 한도. Google 로그인 쿠키를 GitHub Secret에 별도로 등록해야 해요 |
+| **Gemini 앱** | 앱의 5시간·주간 한도. iOS 위젯(Scriptable)에서 Google에 한 번 로그인하면 위젯이 직접 조회해요 ([안내](docs/gemini-setup.md)) |
 | **Grok** | 구독 공용 주간 사용률과 초기화 시각. 대시보드의 Grok 카드에서 아이폰으로 로그인·승인해요. 대시보드와 2×2 위젯에 주간 한도만 표시해요 |
 | **Antigravity** (Google AI Pro/Ultra) | Gemini 모델, Claude·GPT 모델 각각의 5시간·주간 한도. 카드에서 Google 로그인 후 코드를 붙여넣어요. ⚠️ 약관 위반 소지가 있어요 (아래 참고) |
 | **Muse 앱** (Meta) | 앱의 주간 한도와 남은 추가 토큰. muse.ai 로그인 쿠키를 GitHub Secret에 별도로 등록해야 해요 |

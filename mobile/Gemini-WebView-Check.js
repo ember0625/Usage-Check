@@ -50,6 +50,11 @@ function normalize(text) {
     const denied = results.some((r) => Array.isArray(r?.errors) && r.errors.some((e) => [7, 16].includes(e?.extensions?.status?.code) && Array.isArray(e.path) && e.path.includes("getUsageInfo")));
     throw new GeminiError(denied ? "auth" : "schema");
   }
+  const windows = windowsFromPools(pools);
+  if (!windows.length) throw new GeminiError("no_quota");
+  return { windows };
+}
+function windowsFromPools(pools) {
   const windows = [];
   for (const [id, label] of [["GXU_FIVE_HOURLY", "5\uC2DC\uAC04"], ["GXU_WEEKLY", "\uC8FC\uAC04"]]) {
     const pool = pools.find((p) => p?.poolType === id && typeof p.percentageUsed === "number") || pools.find((p) => p?.poolType === id);
@@ -59,9 +64,14 @@ function normalize(text) {
     const reset = typeof rawReset === "string" && /^\d{4}-\d{2}-\d{2}T/.test(rawReset) ? Date.parse(rawReset) : NaN;
     windows.push({ id, label, used_percent: Math.min(100, value * 100), resets_at: Number.isFinite(reset) ? Math.floor(reset / 1e3) : null });
   }
-  if (!windows.length) throw new GeminiError("no_quota");
-  return { windows };
+  return windows;
 }
+var PHONE_ERROR_MESSAGES = {
+  auth: "Scriptable\uC758 Google \uB85C\uADF8\uC778\uC774 \uD480\uB838\uC5B4\uC694. Scriptable \uC571\uC5D0\uC11C \uC704\uC82F \uC2A4\uD06C\uB9BD\uD2B8\uB97C \uD55C \uBC88 \uC9C1\uC811 \uC2E4\uD589\uD574 \uB2E4\uC2DC \uB85C\uADF8\uC778\uD574 \uC8FC\uC138\uC694.",
+  unavailable: "\uC544\uC774\uD3F0\uC5D0\uC11C Gemini\uC5D0 \uC5F0\uACB0\uD558\uC9C0 \uBABB\uD588\uC5B4\uC694. \uB2E4\uC74C \uC704\uC82F \uAC31\uC2E0 \uB54C \uB2E4\uC2DC \uC2DC\uB3C4\uD574\uC694.",
+  schema: ERROR_MESSAGES.schema,
+  no_quota: ERROR_MESSAGES.no_quota
+};
 
 // scripts/gemini-webview-check.entry.mjs
 var USAGE_PAGE = "https://gemini.google.com/usage";

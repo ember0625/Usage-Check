@@ -1,5 +1,6 @@
 import { BRAND_LOGOS } from "./brand-logos.js";
 import { SERVICES } from "./services.js";
+import { usageUrl } from "./gemini.js";
 
 // iOS 홈 화면 위젯용 Scriptable 스크립트를 만들어요.
 // 대시보드의 "iOS 위젯" 칸에서 복사해 Scriptable 앱에 붙여넣으면 돼요.
@@ -32,7 +33,8 @@ const SERVICES = ${JSON.stringify(SERVICES.map(({ id, title, relay, weeklyOnly, 
 const WIDGET_GROUP = Object.fromEntries(SERVICES.map((s) => [s.id, s.widgetGroup]));
 const TITLES = Object.fromEntries(SERVICES.map((s) => [s.id, s.title]));
 const WEEKLY_ONLY = SERVICES.filter((s) => s.weeklyOnly).map((s) => s.id);
-const RELAY = SERVICES.filter((s) => s.relay).map((s) => s.id);
+// Gemini는 이 위젯이 아이폰에서 직접 조회해요. (GitHub 중계를 기다리지 않아요)
+const RELAY = SERVICES.filter((s) => s.relay && s.id !== "gemini").map((s) => s.id);
 
 // 보여줄 서비스: Parameter(예: claude,gemini)가 있으면 그것만 그 순서로,
 // 없으면 대시보드의 '표시할 서비스'에서 정한 순서대로 켠 서비스만.
@@ -77,6 +79,99 @@ async function load(query = "&refresh=1" + (MANUAL ? "&force=1" : "")) {
   } catch (e) {
     return { error: String(e) };
   }
+}
+
+// ---- Gemini: 아이폰(Scriptable 브라우저)에서 직접 조회 ----
+// Google은 Safari에서 내보낸 쿠키를 받아주지 않아서, Scriptable 안의 브라우저에 로그인해 두고
+// Gemini 페이지 안에서 조회해요. 로그인 정보는 아이폰 밖으로 나가지 않고, 서버에는 사용률·초기화 시각만 보내요.
+const GEMINI_API = ${JSON.stringify(`${origin}/api/widget/gemini?key=${key}`)};
+const GEMINI_PAGE = "https://gemini.google.com/usage";
+const GEMINI_QUERY = ${JSON.stringify(usageUrl())};
+const GEMINI_EVERY = 15 * 60; // 위젯은 15분에 한 번만 조회해요. (새로고침 버튼·앱에서 실행은 바로)
+
+function withTimeout(promise, ms) {
+  return Promise.race([promise, new Promise((resolve) => Timer.schedule(ms, false, () => resolve(null)))]);
+}
+
+// 결과: { pools } 또는 { code: "auth" | "unavailable" | "schema" }
+async function geminiInPage() {
+  const wv = new WebView();
+  const loaded = await withTimeout(wv.loadURL(GEMINI_PAGE).then(() => true), 25000);
+  if (!loaded) return { code: "unavailable" };
+  // 마지막 값이 Promise면 Scriptable이 받지 못해서 0으로 끝내요. 결과는 completion()으로 받아요.
+  const raw = await withTimeout(wv.evaluateJavaScript(\`(async () => {
+    const out = { host: location.hostname, status: 0, pools: [], denied: false, json: false };
+    try {
+      const r = await fetch(\${JSON.stringify(GEMINI_QUERY)}, { credentials: "same-origin", headers: { Accept: "application/json" } });
+      out.status = r.status;
+      const text = await r.text();
+      let parsed;
+      // 앞에 붙는 보안 접두어 )]}' 를 떼요. (여러 겹의 템플릿 안이라 정규식 대신 문자열로 처리해요)
+      let body = text.trim();
+      if (body.startsWith(")]}'")) body = body.slice(4).trim();
+      try { parsed = JSON.parse(body); out.json = true; } catch (e) {}
+      const walk = (node, depth) => {
+        if (!node || typeof node !== "object" || depth > 12) return;
+        if (Array.isArray(node)) { node.forEach((n) => walk(n, depth + 1)); return; }
+        for (const k of Object.keys(node)) {
+          const v = node[k];
+          if (k === "getUsageInfo" && v && Array.isArray(v.pools)) {
+            for (const p of v.pools.slice(0, 20)) out.pools.push({ poolType: p && p.poolType, percentageUsed: p && p.percentageUsed, windowRefreshesAt: p && p.gxu && p.gxu.windowRefreshesAt });
+          } else walk(v, depth + 1);
+        }
+      };
+      walk(parsed, 0);
+      const s = out.json ? JSON.stringify(parsed) : "";
+      out.denied = s.includes('"rejectionReason":"UNAUTHENTICATED"') || /"code":(7|16)[,}]/.test(s);
+    } catch (e) {}
+    completion(JSON.stringify(out));
+  })();
+  0;\`, true), 25000);
+  let r;
+  try { r = JSON.parse(raw); } catch (e) { return { code: "unavailable" }; }
+  if (r.host !== "gemini.google.com" || [401, 403].includes(r.status)) return { code: "auth" };
+  if (r.status !== 200 || !r.json) return { code: "unavailable" };
+  if (r.pools.length) return { pools: r.pools };
+  return { code: r.denied ? "auth" : "schema" };
+}
+
+async function geminiLogin() {
+  const a = new Alert();
+  a.title = "Gemini: Google 로그인 필요";
+  a.message = "위젯이 Gemini 사용량을 보려면 이 앱 안에서 Google에 로그인해야 해요.\\n\\n로그인 후 Gemini 사용량 화면이 보이면 왼쪽 위 '닫기'를 눌러 주세요.";
+  a.addAction("로그인하기");
+  a.addCancelAction("나중에");
+  if (await a.presentAlert() === -1) return false;
+  const wv = new WebView();
+  await wv.loadURL("https://accounts.google.com/ServiceLogin?continue=" + encodeURIComponent(GEMINI_PAGE));
+  await wv.present(true);
+  return true;
+}
+
+// 대시보드에서 Gemini를 숨겼거나 15분 안에 조회했으면 건너뛰어요.
+// interactive: 앱 안에서 실행 중이라 로그인 화면을 띄울 수 있는지
+async function syncGemini(data, { force = false, interactive = false } = {}) {
+  if (typeof WebView === "undefined" || data.error) return;
+  if (Array.isArray(data.hidden) && data.hidden.includes("gemini")) return;
+  const g = data.gemini || {};
+  const last = Math.max(g.fetched_at || 0, g.error_at || 0);
+  if (!force && g.source === "phone" && Date.now() / 1000 - last < GEMINI_EVERY) return;
+  let result;
+  try {
+    result = await geminiInPage();
+    if (result.code === "auth" && interactive && await geminiLogin()) result = await geminiInPage();
+  } catch (e) {
+    result = { code: "unavailable" };
+  }
+  try {
+    const r = new Request(GEMINI_API);
+    r.method = "POST";
+    r.headers = { "Content-Type": "application/json" };
+    r.body = JSON.stringify(result.pools ? { ok: true, pools: result.pools } : { ok: false, code: result.code });
+    r.timeoutInterval = 15;
+    const res = await r.loadJSON();
+    if (res && res.gemini) data.gemini = res.gemini;
+  } catch (e) {}
 }
 
 // 50% 미만 초록, 50% 이상 노랑, 80% 이상 빨강.
@@ -418,9 +513,15 @@ async function manualRefresh() {
     return;
   }
   names = visibleServices(data);
+  if (names.includes("gemini")) { rows.gemini = ["갱신 중…", "아이폰에서 조회하는 중"]; draw(); }
+  await syncGemini(data, { force: true });
+  if (data.gemini && data.gemini.ok === false && data.gemini.source === "phone") {
+    rows.gemini = [summary(data.gemini), "Scriptable 앱에서 이 스크립트를 직접 실행해 Google에 다시 로그인해 주세요"];
+  }
   // Cloudflare가 직접 조회하는 서비스는 이 응답이 곧 새 값이에요.
   for (const name of names.filter((n) => !RELAY.includes(n))) {
     const p = data[name];
+    if (name === "gemini" && p && p.ok === false && p.source === "phone") continue;
     rows[name] = p?.ok === false
       ? [summary(p), "갱신 실패 · 대시보드에서 확인해 주세요"]
       : [summary(p), p?.fetched_at ? "갱신됨 " + clock(p.fetched_at) : "대시보드에서 연결해 주세요"];
@@ -470,6 +571,8 @@ if (MANUAL) {
   await manualRefresh();
 } else {
   const data = await load();
+  // 앱에서 직접 실행하면 바로 조회하고, 로그인이 필요하면 로그인 화면을 띄워요.
+  await syncGemini(data, { force: !config.runsInWidget, interactive: !config.runsInWidget });
   const family = config.widgetFamily || "medium";
   const icons = Object.fromEntries(Object.keys(LOGOS).map((name) => [name, logo(name)]));
   // 작은·중간 위젯은 4개, 큰 위젯은 5개까지. 작은 위젯은 1~4번이 왼쪽 위 → 오른쪽 위 → 왼쪽 아래 → 오른쪽 아래 자리예요.

@@ -4,6 +4,21 @@ Gemini 앱의 **5시간·주간 사용률과 초기화 시각**을 GitHub Action
 
 이 기능은 Google의 공개 API가 아닌 웹 사용량 페이지의 내부 조회 규격을 이용합니다. Google의 변경·로그인 만료·추가 인증으로 중단될 수 있습니다.
 
+## 권장: 아이폰 위젯이 직접 조회 (쿠키 내보내기 없음)
+
+2026년 12월 중순부터 Google이 Safari 확장으로 내보낸 쿠키를 로그인으로 인정하지 않아요. Cookie-Editor는 `SID`·`HSID`·`APISID` 같은 Google 로그인 쿠키를 내보내지 못하는데, Gemini가 이 쿠키들을 요구하기 시작했기 때문이에요. 그래서 이제 **iOS 위젯(Scriptable)이 Gemini를 직접 조회**해요.
+
+1. 대시보드 아래 **iOS 위젯**에서 스크립트를 다시 복사해 Scriptable의 위젯 스크립트에 덮어써요.
+2. Scriptable 앱에서 그 스크립트를 **한 번 직접 실행**해요. Google 로그인 화면이 뜨면 Gemini에 쓰는 계정으로 로그인하고, Gemini 사용량 화면이 보이면 왼쪽 위 '닫기'를 눌러요.
+3. 이후에는 홈 화면 위젯이 갱신될 때(최대 15분에 한 번) Scriptable 안의 브라우저에서 Gemini 페이지를 열어 사용량을 조회하고, 대시보드에는 5시간·주간 사용률과 초기화 시각만 보내요.
+
+- 로그인 정보는 Scriptable 앱의 브라우저 저장소에만 있고, GitHub·Worker로 전송하지 않아요.
+- 로그인이 풀리면 대시보드 Gemini 카드에 안내가 떠요. 위 2번을 다시 하면 돼요.
+- 아이폰 조회가 시작되면 GitHub의 Gemini 조회 결과는 무시돼요. `GEMINI_COOKIE` Secret은 지워도 돼요.
+- 연결 확인만 해 보려면 `mobile/Gemini-WebView-Check.js`를 Scriptable에서 실행해요.
+
+아래는 예전 방식(GitHub Actions + 쿠키)이에요.
+
 ## 1. 아이폰에서 현재 사이트 쿠키 내보내기
 
 1. [Cookie-Editor](https://apps.apple.com/kr/app/cookie-editor/id6446215341)를 설치하고 앱을 한 번 엽니다. 개발자 이름은 **Christophe Gagnier**입니다. 비슷한 이름의 앱과 구분하세요. 확인 시 한국 App Store에서 무료이며, JSON·Header String 내보내기를 지원합니다.
