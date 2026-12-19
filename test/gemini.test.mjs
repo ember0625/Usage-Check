@@ -1,316 +1,218 @@
-import { test } from "node:test";
+import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { normalize, validateUsage, usageUrl } from "../src/gemini.js";
-import { mkdtempSync, readFileSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fetchUsage, fetchUsageWithRetry, runRelay, rotateCookie, sealCookie, openCookie, withCookie, cookieValue, reportFailure } from "../scripts/gemini-relay.mjs";
+import { build } from "esbuild";
+import { Miniflare, convertV4MiniflareOptions } from "miniflare";
+import { SCOPE_SETS, fields, parsePasted, refreshTokens, usageRows, windowsFromRows } from "../src/gemini-protocol.js";
+import { AuthExpiredError } from "../src/util.js";
 
-const sample = (pools) => ")]}'\n" + JSON.stringify([{ data: { viewer: { rpcs: { getUsageInfo: { pools } } } }, errors: [{ message: "unrelated private data" }] }]);
-const fixture = sample([
-  { poolType: "GXU_FIVE_HOURLY", percentageUsed: 0.24, gxu: { windowRefreshesAt: "2026-11-14T12:00:00Z" } },
-  { poolType: "GXU_WEEKLY", percentageUsed: 0, gxu: { windowRefreshesAt: "invalid" } },
+// ---- protobuf 만들기 (테스트용) ----
+const varint = (n) => { const out = []; do { let b = n % 128; n = Math.floor(n / 128); if (n) b |= 128; out.push(b); } while (n); return out; };
+const key = (num, wire) => varint(num * 8 + wire);
+const msg = (num, bytes) => [...key(num, 2), ...varint(bytes.length), ...bytes];
+const int = (num, n) => [...key(num, 0), ...varint(n)];
+const flt = (num, v) => { const b = Buffer.alloc(4); b.writeFloatLE(v); return [...key(num, 5), ...b]; };
+const str = (num, s) => msg(num, [...Buffer.from(s)]);
+const row = ({ label, used, reset }) => msg(2, [
+  ...(reset ? msg(1, int(1, reset)) : []), ...(used === undefined ? [] : flt(2, used)), ...(label ? str(3, label) : []),
 ]);
-const isCode = (code) => (e) => e.code === code;
+const group = (type, rows) => msg(3, [...(type === null ? [] : int(1, type)), ...rows.flatMap(row)]);
+const payload = (...groups) => Uint8Array.from([...str(1, "opaque"), ...int(2, 2), ...groups.flat()]);
 
-test("preflight uses only Google, accepts exported JSON and needs no Worker configuration", async () => {
-  const urls = [], logs = [];
-  const code = await runRelay({ GEMINI_CHECK_ONLY: "true", GEMINI_COOKIE: JSON.stringify([{ name: "SID", value: "private-cookie", domain: ".google.com", path: "/" }]) }, {
-    fetchImpl: async (url, opts) => {
-      urls.push(url);
-      assert.equal(new URL(url).hostname, "gemini.google.com");
-      assert.equal(opts.headers.Cookie, "SID=private-cookie");
-      return new Response(fixture);
-    }, log: (m) => logs.push(m), error: (m) => logs.push(m),
-  });
-  assert.equal(code, 0);
-  assert.equal(urls.length, 1);
-  assert.ok(logs.includes("5시간: 24% 사용"));
-  assert.ok(logs.includes("주간: 0% 사용"));
-  assert.equal(logs.join().includes("private"), false);
-});
+const soon = Math.floor(Date.now() / 1000) + 3600;
+const later = Math.floor(Date.now() / 1000) + 4 * 86400;
+const usual = () => payload(
+  group(2, [{ label: "Weekly limit", used: 0.25, reset: later }]),
+  group(1, [{ label: "Current usage", used: 0.5, reset: soon }]),
+);
 
-test("preflight failures never send to Worker or expose raw errors", async () => {
-  for (const cookie of ["", "invalid-private", "SID=private-cookie"]) {
-    const logs = [], urls = [];
-    const code = await runRelay({ GEMINI_CHECK_ONLY: "true", GEMINI_COOKIE: cookie, WORKER_URL: "https://worker.example", RELAY_SECRET: "private-relay" }, {
-      fetchImpl: async (url) => { urls.push(url); throw Error("private-response"); },
-      log: (m) => logs.push(m), error: (m) => logs.push(m),
-    });
-    assert.equal(code, 1);
-    assert.equal(urls.length, cookie === "SID=private-cookie" ? 2 : 0);
-    assert.ok(urls.every((url) => new URL(url).hostname === "gemini.google.com"));
-    assert.equal(logs.join().includes("private"), false);
-  }
-});
-
-test("maps fractions to percentages, preserves zero and rejects private fields", () => {
-  const usage = normalize(fixture);
-  assert.deepEqual(usage.windows.map((w) => w.used_percent), [24, 0]);
-  assert.equal(usage.windows[0].resets_at, Date.parse("2026-11-14T12:00:00Z") / 1000);
-  assert.equal(usage.windows[1].resets_at, null);
-  assert.equal(JSON.stringify(usage).includes("private"), false);
-  assert.equal(new URL(usageUrl()).hostname, "gemini.google.com");
-});
-
-test("unknown/missing pools stay absent; no quota and invalid JSON fail explicitly", () => {
-  assert.throws(() => normalize(sample([{ poolType: "GXU_FIVE_HOURLY", percentageUsed: null }])), isCode("no_quota"));
-  assert.throws(() => normalize("[]"), isCode("schema"));
-  assert.throws(() => normalize("not-json"), isCode("schema"));
-  assert.throws(() => normalize('[{"data":{"viewer":null}}]'), isCode("auth"));
-  const one = normalize(sample([{ poolType: "GXU_WEEKLY", percentageUsed: 0.5 }]));
-  assert.equal(one.windows.length, 1);
-  assert.equal(one.windows[0].used_percent, 50);
-});
-
-test("Worker payload validation drops unknown fields and rejects duplicates and invalid numbers", () => {
-  const usage = normalize(fixture);
-  usage.cookie = "private";
-  usage.windows[0].label = "untrusted";
-  usage.windows[0].raw = "private";
-  assert.equal(JSON.stringify(validateUsage(usage)).includes("private"), false);
-  assert.equal(validateUsage(usage).windows[0].label, "5시간");
-  assert.throws(() => validateUsage({ windows: [usage.windows[0], usage.windows[0]] }));
-  for (const value of [null, -1, 101, NaN, Infinity, "24"]) {
-    assert.throws(() => validateUsage({ windows: [{ ...usage.windows[0], used_percent: value }] }));
-  }
-});
-
-test("Google request scopes credentials and never follows redirects", async () => {
-  let count = 0;
-  const usage = await fetchUsage("SID=fake-cookie", { fetchImpl: async (url, opts) => {
-    count++;
-    assert.equal(new URL(url).hostname, "gemini.google.com");
-    assert.equal(opts.headers.Cookie, "SID=fake-cookie");
-    assert.equal(opts.redirect, "manual");
-    return new Response(fixture);
-  } });
-  assert.equal(count, 1);
-  assert.equal(usage.windows[0].used_percent, 24);
-});
-
-test("authentication, throttling, availability and query drift remain distinct", async () => {
-  for (const [status, code] of [[302, "auth"], [401, "auth"], [403, "auth"], [429, "rate_limit"], [503, "unavailable"], [400, "schema"]]) {
-    await assert.rejects(fetchUsage("SID=fake", { fetchImpl: async () => new Response("private-response", { status }) }), isCode(code));
-  }
-  await assert.rejects(fetchUsage("SID=fake", { fetchImpl: async () => new Response("<html>login</html>") }), isCode("auth"));
-  await assert.rejects(fetchUsage("SID=fake\nother=value"), isCode("cookie_format"));
-});
-
-test("relay sends only normalized data; logs and Worker payload contain no cookies or raw response", async () => {
-  const sent = [], logs = [];
-  const code = await runRelay({ GEMINI_COOKIE: "SID=private-cookie", RELAY_SECRET: "relay", WORKER_URL: "https://worker.example", GITHUB_REPOSITORY: "owner/repo" }, {
-    fetchImpl: async (url, opts) => {
-      if (new URL(url).hostname === "gemini.google.com") return new Response(fixture);
-      sent.push(JSON.parse(opts.body));
-      assert.equal(opts.headers.Cookie, undefined);
-      assert.equal(opts.redirect, "manual");
-      return new Response('{"ok":true}');
-    }, log: (m) => logs.push(m), error: (m) => logs.push(m),
-  });
-  assert.equal(code, 0);
-  assert.equal(sent[0].ok, true);
-  assert.equal(JSON.stringify({ sent, logs }).includes("private"), false);
-});
-
-test("missing cookie reports unconfigured without calling Google", async () => {
-  const urls = [];
-  const code = await runRelay({ RELAY_SECRET: "relay", WORKER_URL: "https://worker.example" }, {
-    fetchImpl: async (url, opts) => { urls.push(url); assert.deepEqual(JSON.parse(opts.body), { ok: false, code: "not_configured" }); return new Response("{}"); }, log: () => {},
-  });
-  assert.equal(code, 0);
-  assert.deepEqual(urls, ["https://worker.example/relay/gemini/usage"]);
-});
-
-test("Google network errors are reported as safe codes, including unexpected private messages", async () => {
-  let reported;
-  const logs = [];
-  const code = await runRelay({ GEMINI_COOKIE: "SID=private", RELAY_SECRET: "relay", WORKER_URL: "https://worker.example" }, {
-    fetchImpl: async (url, opts) => {
-      if (new URL(url).hostname === "gemini.google.com") throw Error("private exception");
-      reported = JSON.parse(opts.body); return new Response("{}");
-    }, log: (m) => logs.push(m), error: (m) => logs.push(m),
-  });
-  assert.equal(code, 1);
-  assert.deepEqual(reported, { ok: false, code: "unavailable" });
-  assert.equal(logs.join().includes("private"), false);
-});
-
-
-test("temporary malformed response recovers with one bounded retry and safe logs", async () => {
-  let calls = 0;
-  const logs = [], waits = [];
-  const data = await fetchUsageWithRetry("SID=private", {
-    fetchImpl: async () => new Response(++calls === 1 ? "private malformed response" : fixture),
-    sleep: async (ms) => waits.push(ms), log: (s) => logs.push(s),
-  });
-  assert.equal(calls, 2);
-  assert.deepEqual(waits, [3000]);
-  assert.equal(data.windows[0].used_percent, 24);
-  assert.equal(logs.join().includes("private"), false);
-});
-
-test("persistent failures stop at two attempts; auth (handled by cookie refresh) and rate limits are not retried by waiting", async () => {
-  for (const [status, code, attempts] of [[200, "schema", 2], [503, "unavailable", 2], [403, "auth", 1], [302, "auth", 1], [429, "rate_limit", 1]]) {
-    let calls = 0;
-    await assert.rejects(fetchUsageWithRetry("SID=private", {
-      fetchImpl: async () => { calls++; return new Response("invalid", { status }); },
-      sleep: async () => {}, log: () => {},
-    }), isCode(code));
-    assert.equal(calls, attempts);
-  }
-});
-
-// ---- 로그인 쿠키 갱신 ----
-const SECRET = "__Secure-1PSID=private-psid; __Secure-1PSIDTS=private-old-ts; __Secure-3PSIDTS=private-old-ts3; SID=private-sid";
-const rotated = (ts = "private-new-ts") => new Response("", { status: 200, headers: [["Set-Cookie", `__Secure-1PSIDTS=${ts}; Domain=.google.com; Path=/; Secure; HttpOnly`], ["Set-Cookie", "__Secure-3PSIDTS=private-new-ts3; Path=/"]] });
-const tempCache = () => join(mkdtempSync(join(tmpdir(), "gemini-cache-")), "cookie.json");
-
-// 실제 Google을 흉내 내요: 쿠키의 1PSIDTS가 valid 목록에 있을 때만 사용량을 주고, 아니면 401.
-function fakeGoogle({ valid = new Set(), rotateTo = "private-new-ts", rotateStatus = 200, worker = '{"ok":true}' } = {}) {
-  const calls = { usage: [], rotate: [], worker: [] };
-  const fetchImpl = async (url, opts) => {
-    const host = new URL(url).hostname;
-    if (host === "gemini.google.com") {
-      const ts = cookieValue(opts.headers.Cookie, "__Secure-1PSIDTS");
-      calls.usage.push(ts);
-      return valid.has(ts) ? new Response(fixture) : new Response("", { status: 401 });
-    }
-    if (host === "accounts.google.com") {
-      calls.rotate.push(opts.headers.Cookie);
-      if (rotateStatus !== 200) return new Response("", { status: rotateStatus });
-      valid.add(rotateTo);
-      return rotated(rotateTo);
-    }
-    calls.worker.push(JSON.parse(opts.body));
-    return new Response(worker);
-  };
-  return { fetchImpl, calls, valid };
-}
-
-test("cookie helpers replace one cookie and keep the rest", () => {
-  assert.equal(withCookie("a=1; __Secure-1PSIDTS=old; b=2", "__Secure-1PSIDTS", "new"), "a=1; __Secure-1PSIDTS=new; b=2");
-  assert.equal(withCookie("a=1", "x", "y"), "a=1; x=y");
-  assert.equal(cookieValue("a=1; b=2=3", "b"), "2=3");
-  assert.equal(cookieValue("a=1", "b"), null);
-});
-
-test("rotation sends only the two session cookies to Google accounts and masks the new values", async () => {
-  const masked = [];
-  const { fetchImpl, calls } = fakeGoogle();
-  const next = await rotateCookie(SECRET, { fetchImpl, mask: (v) => masked.push(v) });
-  assert.equal(calls.rotate[0], "__Secure-1PSID=private-psid; __Secure-1PSIDTS=private-old-ts");
-  assert.equal(cookieValue(next, "__Secure-1PSIDTS"), "private-new-ts");
-  assert.equal(cookieValue(next, "__Secure-3PSIDTS"), "private-new-ts3");
-  assert.equal(cookieValue(next, "SID"), "private-sid");
-  assert.deepEqual(masked, ["private-new-ts", "private-new-ts3"]);
-  await assert.rejects(rotateCookie("SID=x", { fetchImpl }), (e) => e.code === "auth" && e.reason === "rotate_no_psid");
-  await assert.rejects(rotateCookie(SECRET, { fetchImpl: fakeGoogle({ rotateStatus: 401 }).fetchImpl }), (e) => e.code === "auth" && e.reason === "rotate_401");
-  await assert.rejects(rotateCookie(SECRET, { fetchImpl: async () => new Response("") }), (e) => e.reason === "rotate_no_cookie");
-});
-
-test("cache is encrypted with a key from the secret; another secret cannot open it", () => {
-  const box = sealCookie(SECRET, "__Secure-1PSID=private-psid; __Secure-1PSIDTS=private-new-ts", 100);
-  assert.equal(JSON.stringify(box).includes("private"), false);
-  assert.deepEqual(openCookie(SECRET, box), { header: "__Secure-1PSID=private-psid; __Secure-1PSIDTS=private-new-ts", at: 100 });
-  assert.equal(openCookie(SECRET + "x", box), null);
-  assert.equal(openCookie(SECRET, { ...box, ct: Buffer.from("tampered").toString("base64") }), null);
-  assert.equal(openCookie(SECRET, null), null);
-});
-
-test("expired session cookie: refresh, report usage, and save the refreshed cookie for the next run", async () => {
-  const cacheFile = tempCache();
-  const logs = [];
-  const google = fakeGoogle();
-  const code = await runRelay({ GEMINI_COOKIE: SECRET, RELAY_SECRET: "relay", WORKER_URL: "https://worker.example" },
-    { fetchImpl: google.fetchImpl, log: (m) => logs.push(m), error: (m) => logs.push(m), cacheFile, now: 1000 });
-  assert.equal(code, 0);
-  assert.deepEqual(google.calls.usage, ["private-old-ts", "private-new-ts"]);
-  assert.equal(google.calls.worker[0].ok, true);
-  assert.equal(openCookie(SECRET, JSON.parse(readFileSync(cacheFile, "utf8"))).header.includes("__Secure-1PSIDTS=private-new-ts"), true);
-  assert.equal(JSON.stringify({ logs, worker: google.calls.worker }).includes("private"), false);
-  assert.match(logs.join("\n"), /원인: http_401/);
-
-  // 다음 실행: 캐시의 갱신된 쿠키를 바로 써요. (Secret 쿠키는 여전히 만료 상태)
-  const next = fakeGoogle({ valid: new Set(["private-new-ts"]) });
-  assert.equal(await runRelay({ GEMINI_COOKIE: SECRET, RELAY_SECRET: "relay", WORKER_URL: "https://worker.example" },
-    { fetchImpl: next.fetchImpl, log: () => {}, error: () => {}, cacheFile, now: 1000 + 1800 }), 0);
-  assert.deepEqual(next.calls.usage, ["private-new-ts"]);
-  assert.equal(next.calls.rotate.length, 0);
-
-  // 2시간이 지나면 거부되기 전에 미리 갱신해요.
-  const later = fakeGoogle({ valid: new Set(["private-new-ts"]), rotateTo: "private-newer-ts" });
-  assert.equal(await runRelay({ GEMINI_COOKIE: SECRET, RELAY_SECRET: "relay", WORKER_URL: "https://worker.example" },
-    { fetchImpl: later.fetchImpl, log: () => {}, error: () => {}, cacheFile, now: 1000 + 7 * 3600 }), 0);
-  assert.equal(later.calls.rotate.length, 1);
-  assert.equal(openCookie(SECRET, JSON.parse(readFileSync(cacheFile, "utf8"))).header.includes("private-newer-ts"), true);
-});
-
-test("a signed-out answer (HTTP 200, permission denied) does not trigger cookie refresh", async () => {
-  const denied = JSON.stringify([{ data: { viewer: { if_can_see_usage_limits: { rpcs: { getUsageInfo: null } } } }, errors: [{ path: ["viewer", "if_can_see_usage_limits", "rpcs", "getUsageInfo"], extensions: { status: { code: 7 } } }] }]);
-  let rotations = 0;
-  const logs = [];
-  await assert.rejects(runRelay({ GEMINI_CHECK_ONLY: "true", GEMINI_COOKIE: SECRET }, {
-    fetchImpl: async (url) => (new URL(url).hostname === "accounts.google.com" ? (rotations++, rotated()) : new Response(denied)),
-    log: (m) => logs.push(m), error: (m) => logs.push(m), cacheFile: tempCache(),
-  }).then((code) => { if (code !== 1) throw new Error("expected failure"); throw Object.assign(new Error("failed as expected"), { code: "ok" }); }), (e) => e.code === "ok");
-  assert.equal(rotations, 0);
-  assert.match(logs.join("\n"), /원인: graphql/);
-});
-
-test("a stale cache falls back to the secret cookie; a newly registered secret ignores the old cache", async () => {
-  const cacheFile = tempCache();
-  const google = fakeGoogle({ valid: new Set(["private-old-ts"]) });
-  // 캐시는 다른(예전) Secret으로 암호화돼 있어 풀 수 없어요.
-  const { writeFileSync } = await import("node:fs");
-  writeFileSync(cacheFile, JSON.stringify(sealCookie("old secret", "__Secure-1PSID=x; __Secure-1PSIDTS=private-cached", 0)));
-  assert.equal(await runRelay({ GEMINI_COOKIE: SECRET, RELAY_SECRET: "relay", WORKER_URL: "https://worker.example" },
-    { fetchImpl: google.fetchImpl, log: () => {}, error: () => {}, cacheFile, now: 50 }), 0);
-  assert.equal(google.calls.usage[0], "private-old-ts");
-});
-
-test("a truly signed-out cookie still fails once; repeats of the same error end the run without a failure", async () => {
-  const cacheFile = tempCache();
-  const logs = [];
-  const google = fakeGoogle({ rotateStatus: 401 });
-  const code = await runRelay({ GEMINI_COOKIE: SECRET, RELAY_SECRET: "relay", WORKER_URL: "https://worker.example" },
-    { fetchImpl: google.fetchImpl, log: (m) => logs.push(m), error: (m) => logs.push(m), cacheFile });
-  assert.equal(code, 1);
-  assert.deepEqual(google.calls.worker, [{ ok: false, code: "auth" }]);
-  assert.equal(existsSync(cacheFile), false);
-  assert.match(logs.join("\n"), /rotate_401/);
-  assert.equal(logs.join().includes("private"), false);
-
-  const again = fakeGoogle({ rotateStatus: 401, worker: '{"ok":true,"repeat":true}' });
-  const quiet = [];
-  assert.equal(await runRelay({ GEMINI_COOKIE: SECRET, RELAY_SECRET: "relay", WORKER_URL: "https://worker.example" },
-    { fetchImpl: again.fetchImpl, log: (m) => quiet.push(m), error: (m) => quiet.push(m), cacheFile }), 0);
-  assert.match(quiet.at(-1), /^::warning::/);
-  assert.equal(reportFailure("x", {}, { log: () => {}, error: () => {} }), 1);
-});
-
-test("2026-12 query shape: usage info nested under if_can_see_usage_limits, split into streamed chunks", () => {
-  const pools = [
-    { poolType: "GXU_FIVE_HOURLY", percentageUsed: 0.25, gxu: { windowRefreshesAt: "2026-12-08T12:00:00Z" } },
-    { poolType: "GXU_WEEKLY", percentageUsed: 0.5 },
-  ];
-  const text = ")]}'\n" + JSON.stringify([
-    { data: { viewer: { if_can_see_usage_limits: { rpcs: { getUsageInfo: { pools } }, if_extra_usage_enabled: { rpcs: { getUsageInfo: { pools: [{ poolType: "GXU_FIVE_HOURLY" }] } } } } } }, path: [] },
-    { data: { __typename: "X", getG1Interventions: { private: "x" } }, path: ["viewer", "if_can_see_g1_interventions"] },
+test("usage groups become five-hour and weekly limits, a missing percentage is 0%", () => {
+  assert.deepEqual(windowsFromRows(usageRows(usual())), [
+    { id: "GXU_FIVE_HOURLY", label: "5시간", used_percent: 50, resets_at: soon },
+    { id: "GXU_WEEKLY", label: "주간", used_percent: 25, resets_at: later },
   ]);
-  const usage = normalize(text);
-  assert.deepEqual(usage.windows.map((w) => [w.id, w.used_percent]), [["GXU_FIVE_HOURLY", 25], ["GXU_WEEKLY", 50]]);
-  assert.equal(JSON.stringify(usage).includes("private"), false);
-  const url = new URL(usageUrl());
-  assert.equal(url.searchParams.get("query_signature"), "2/5lDNmBrHIZkSoin7wYb4bP/STTnKMgWgTsrorauoKeg=");
-  assert.equal(JSON.parse(url.searchParams.get("variables")).includeUsageLimits, true);
+  // protobuf는 0을 보내지 않아요. 사용률이 빠진 줄은 0%예요.
+  const zero = windowsFromRows(usageRows(payload(group(1, [{ label: "Current usage", reset: soon }]), group(2, [{ label: "Weekly limit", reset: later }]))));
+  assert.deepEqual(zero.map((w) => [w.label, w.used_percent]), [["5시간", 0], ["주간", 0]]);
 });
 
-test("2026-12 query shape: permission denied on getUsageInfo means expired login; a stale query is a schema error", () => {
-  const denied = JSON.stringify([{ data: { viewer: {} }, path: [], errors: [
-    { message: "The caller does not have permission", path: ["viewer", "if_can_see_usage_limits", "rpcs", "getUsageInfo"], extensions: { status: { code: 7 } } },
-  ] }]);
-  assert.throws(() => normalize(denied), isCode("auth"));
-  const stale = JSON.stringify([{ data: null, path: [], errors: [{ message: "field does not exist: ViewerRpcs.getUserStatus", extensions: { status: { code: 3 } } }] }]);
-  assert.throws(() => normalize(stale), isCode("schema"));
+test("without a group type the title or the reset time decides the window", () => {
+  const byLabel = usageRows(payload(group(null, [{ label: "Weekly limit", used: 0.1 }, { label: "Current usage", used: 0.2 }])));
+  assert.deepEqual(windowsFromRows(byLabel).map((w) => [w.label, w.used_percent]), [["5시간", 20], ["주간", 10]]);
+  const byTime = usageRows(payload(group(null, [{ label: "?", used: 0.3, reset: later }, { label: "?", used: 0.4, reset: soon }])));
+  assert.deepEqual(windowsFromRows(byTime).map((w) => [w.label, w.used_percent]), [["5시간", 40], ["주간", 30]]);
+  // 같은 종류가 여럿이면 가장 많이 쓴 쪽
+  const two = usageRows(payload(group(1, [{ label: "a", used: 0.1 }]), group(1, [{ label: "b", used: 0.7 }])));
+  assert.deepEqual(windowsFromRows(two).map((w) => w.used_percent), [70]);
+});
+
+test("broken protobuf and out-of-range numbers are rejected", () => {
+  assert.throws(() => fields(Uint8Array.from([0x1a, 0x05, 0x01])), /해석하지 못했어요/);
+  assert.throws(() => fields(Uint8Array.from([0x0b])), /해석하지 못했어요/, "group wire types are not used");
+  assert.throws(() => usageRows(payload(group(1, [{ label: "x", used: 3 }]))), /해석하지 못했어요/);
+  assert.deepEqual(usageRows(new Uint8Array(0)), []);
+});
+
+test("the pasted localhost address, a bare code or a cancelled login are read", () => {
+  assert.deepEqual(parsePasted("http://localhost:8085/?state=s1&code=4%2F0Abc&scope=x"), { code: "4/0Abc", state: "s1", error: "" });
+  assert.deepEqual(parsePasted("  4/0Abc  "), { code: "4/0Abc", state: "", error: "" });
+  assert.equal(parsePasted("http://localhost:8085/?error=access_denied&state=s1").error, "access_denied");
+});
+
+test("token refresh asks for the narrowest scope first and moves on only when Google refuses that scope", async () => {
+  const env = { GEMINI_CLIENT_ID: "1-x.apps.googleusercontent.com", GEMINI_CLIENT_SECRET: "s" };
+  const calls = [];
+  const real = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url, init) => {
+      const p = new URLSearchParams(init.body);
+      calls.push(p.get("scope"));
+      if (p.get("scope") === SCOPE_SETS[0].join(" ")) return Response.json({ error: "invalid_scope" }, { status: 400 });
+      return Response.json({ access_token: "at", expires_in: 3600 });
+    };
+    const next = await refreshTokens({ refresh_token: "rt", scope_level: 0 }, env);
+    assert.deepEqual(calls, [SCOPE_SETS[0].join(" "), SCOPE_SETS[1].join(" ")]);
+    assert.equal(next.scope_level, 1);
+    assert.equal(next.refresh_token, "rt", "the refresh token is kept");
+
+    globalThis.fetch = async () => Response.json({ error: "invalid_grant", error_description: "private detail" }, { status: 400 });
+    await assert.rejects(refreshTokens({ refresh_token: "rt", scope_level: 1 }, env), (e) => e instanceof AuthExpiredError && !e.message.includes("private"));
+  } finally { globalThis.fetch = real; }
+});
+
+// ---- Worker 전체 흐름 ----
+let mf, kv, store, google = {};
+const seen = [];
+before(async () => {
+  const built = await build({ entryPoints: ["src/index.js"], bundle: true, write: false, format: "esm", external: ["cloudflare:workers"] });
+  mf = new Miniflare(convertV4MiniflareOptions({ workers: [{ name: "usage-check",
+    modules: true, script: built.outputFiles[0].text, compatibilityDate: "2026-09-01",
+    kvNamespaces: ["KV"], durableObjects: { TOKENS: { className: "TokenStore", useSQLite: true } },
+    bindings: { DASHBOARD_PASSWORD: "pw", GEMINI_CLIENT_ID: "test-gemini.apps.googleusercontent.com", GEMINI_CLIENT_SECRET: "gem-secret" },
+    outboundService: async (req) => {
+      const url = new URL(req.url);
+      const body = req.method === "POST" ? new Uint8Array(await req.arrayBuffer()) : new Uint8Array(0);
+      seen.push({ host: url.hostname, path: url.pathname, body, auth: req.headers.get("Authorization"), type: req.headers.get("Content-Type") });
+      const handler = google[url.hostname + url.pathname];
+      return handler ? handler(new TextDecoder().decode(body), req) : new Response("not found", { status: 404 });
+    },
+  }] }));
+  kv = await mf.getKVNamespace("KV");
+  const ns = await mf.getDurableObjectNamespace("TOKENS");
+  store = ns.get(ns.idFromName("main"));
+  await kv.put("session:s", "1");
+  await kv.put("widget:key", "wkey");
+});
+after(async () => { await mf?.dispose(); });
+const authed = { Cookie: "uc_session=s" };
+const post = (path, body) => mf.dispatchFetch("https://worker.test" + path, {
+  method: "POST", headers: { ...authed, "Content-Type": "application/json" }, body: JSON.stringify(body),
+});
+const usage = async (refresh = true) => (await (await mf.dispatchFetch("https://worker.test/api/usage" + (refresh ? "?refresh=1" : ""), { headers: authed })).json()).gemini;
+const rpcError = (status, message) => new Response(Uint8Array.from([...int(1, 7), ...str(2, message)]), { status, headers: { "Content-Type": "application/x-protobuf" } });
+
+test("old iPhone or cookie results are not shown once Gemini is fetched by the Worker", async () => {
+  await store.setState("usage:gemini", { ok: true, via: "phone", fetched_at: 1, windows: [{ id: "GXU_WEEKLY", label: "주간", used_percent: 9, resets_at: null }] });
+  const dash = await usage(false);
+  assert.equal(dash.connected, false);
+  assert.equal(dash.usage, null);
+  assert.equal(dash.configured, true);
+  assert.match(dash.login_url, /^\/gemini\/login\?t=/);
+  // 예전 아이폰 위젯 주소는 없어졌어요.
+  assert.equal((await mf.dispatchFetch("https://worker.test/api/widget/gemini?key=wkey", { method: "POST", body: "{}" })).status, 401);
+});
+
+test("login, scope fallback, usage, re-login after 401 and disconnect work end to end", async () => {
+  const dash = await usage(false);
+  const go = await mf.dispatchFetch("https://worker.test" + dash.login_url, { redirect: "manual" });
+  assert.equal(go.status, 302);
+  const auth = new URL(go.headers.get("Location"));
+  assert.equal(auth.origin + auth.pathname, "https://accounts.google.com/o/oauth2/auth");
+  assert.equal(auth.searchParams.get("redirect_uri"), "http://localhost:8085");
+  assert.equal(auth.searchParams.get("scope"), "https://www.googleapis.com/auth/flexible-api");
+  assert.equal(auth.searchParams.get("code_challenge_method"), "S256");
+  assert.equal(auth.searchParams.get("access_type"), "offline");
+  assert.equal(auth.searchParams.get("client_id"), "test-gemini.apps.googleusercontent.com");
+  const state = auth.searchParams.get("state");
+
+  let issued = 0;
+  const scopesAsked = [];
+  google["www.googleapis.com/oauth2/v4/token"] = (body) => {
+    const p = new URLSearchParams(body);
+    assert.equal(p.get("client_secret"), "gem-secret");
+    if (p.get("grant_type") === "authorization_code") {
+      assert.equal(p.get("code"), "4/0Good");
+      assert.equal(p.get("redirect_uri"), "http://localhost:8085");
+      assert.ok(p.get("code_verifier"));
+      return Response.json({ access_token: "login-only", refresh_token: "rt1", expires_in: 3600 });
+    }
+    scopesAsked.push(p.get("scope"));
+    return Response.json({ access_token: "at" + ++issued, expires_in: 3600 });
+  };
+  // 첫 단계 권한(gemini만)으로는 권한이 모자란다고 답해요.
+  google["robinfrontend-pa.googleapis.com/$rpc/assistant.mobile.robin.RobinService/GetUsageInfo"] = (_b, req) =>
+    req.headers.get("Authorization") === "Bearer at1" ? rpcError(403, "Request had insufficient authentication scopes.") : new Response(usual(), { headers: { "Content-Type": "application/x-protobuf" } });
+
+  const wrong = await post("/api/gemini/finish", { code: `http://localhost:8085/?state=other&code=4%2F0Good` });
+  assert.equal(wrong.status, 500);
+  assert.match((await wrong.json()).error, /맞지 않아요/);
+  const ok = await post("/api/gemini/finish", { code: `http://localhost:8085/?state=${state}&code=4%2F0Good&scope=x` });
+  assert.equal(ok.status, 200);
+
+  let g = await usage();
+  assert.equal(g.connected, true);
+  assert.equal(g.usage.ok, true, JSON.stringify(g.usage));
+  assert.deepEqual(g.usage.windows.map((w) => [w.label, w.used_percent]), [["5시간", 50], ["주간", 25]]);
+  assert.deepEqual(scopesAsked, [SCOPE_SETS[0].join(" "), SCOPE_SETS[1].join(" ")], "the login-only token is never used; scopes widen only after a scope refusal");
+  assert.equal((await store.read("gemini")).scope_level, 1, "the working scope is remembered");
+  const call = seen.findLast((c) => c.path.endsWith("GetUsageInfo"));
+  assert.equal(call.type, "application/x-protobuf");
+  assert.equal(call.body.length, 0);
+  assert.ok(!JSON.stringify(g).includes("rt1") && !JSON.stringify(g).includes("at2"), "no tokens reach the dashboard");
+
+  // 위젯도 같은 값을 받아요.
+  const widget = await (await mf.dispatchFetch("https://worker.test/api/widget?key=wkey")).json();
+  assert.equal(widget.gemini.windows[1].used_percent, 25);
+
+  // 로그인이 풀리면(갱신 거부) 다시 연결하라고 알려요. 마지막 값은 남겨 둬요.
+  google["robinfrontend-pa.googleapis.com/$rpc/assistant.mobile.robin.RobinService/GetUsageInfo"] = () => rpcError(401, "Request had invalid authentication credentials.");
+  google["www.googleapis.com/oauth2/v4/token"] = () => Response.json({ error: "invalid_grant" }, { status: 400 });
+  g = await usage();
+  assert.equal(g.usage.ok, false);
+  assert.equal(g.usage.needs_reconnect, true);
+  assert.equal(g.usage.windows[0].used_percent, 50);
+  assert.match(g.login_url, /^\/gemini\/login\?t=/);
+
+  // 연결 해제는 Google에서도 토큰을 폐기해요.
+  let revoked = null;
+  google["oauth2.googleapis.com/revoke"] = (body) => { revoked = new URLSearchParams(body).get("token"); return new Response(""); };
+  assert.equal((await post("/api/gemini/disconnect", {})).status, 200);
+  assert.equal(revoked, "rt1");
+  assert.equal(await store.read("gemini"), null);
+  assert.equal((await usage(false)).connected, false);
+});
+
+test("a reply without limits keeps only the limit rows for diagnosis", async () => {
+  await store.write("gemini", { access_token: "atx", refresh_token: "rtx", expires_at: Math.floor(Date.now() / 1000) + 7200, scope_level: 0 });
+  google["robinfrontend-pa.googleapis.com/$rpc/assistant.mobile.robin.RobinService/GetUsageInfo"] = () => new Response(payload(), { headers: { "Content-Type": "application/x-protobuf" } });
+  const g = await usage();
+  assert.equal(g.usage.ok, false);
+  assert.match(g.usage.error, /원본 응답/);
+  assert.deepEqual(g.usage.raw, { rows: [], scope_level: 0 });
+  google["robinfrontend-pa.googleapis.com/$rpc/assistant.mobile.robin.RobinService/GetUsageInfo"] = () => rpcError(403, "The caller does not have permission");
+  const denied = await usage();
+  assert.match(denied.usage.error, /HTTP 403 The caller does not have permission/);
+  assert.equal(denied.usage.needs_reconnect, false);
+});
+
+test("without the client secrets the card asks for setup instead of a login", async () => {
+  const built = await build({ entryPoints: ["src/index.js"], bundle: true, write: false, format: "esm", external: ["cloudflare:workers"] });
+  const bare = new Miniflare(convertV4MiniflareOptions({ workers: [{ name: "usage-check", modules: true, script: built.outputFiles[0].text,
+    compatibilityDate: "2026-09-01", kvNamespaces: ["KV"], durableObjects: { TOKENS: { className: "TokenStore", useSQLite: true } },
+    bindings: { DASHBOARD_PASSWORD: "pw" } }] }));
+  try {
+    await (await bare.getKVNamespace("KV")).put("session:s", "1");
+    const g = (await (await bare.dispatchFetch("https://worker.test/api/usage", { headers: authed })).json()).gemini;
+    assert.equal(g.configured, false);
+    assert.equal(g.connected, false);
+  } finally { await bare.dispose(); }
 });

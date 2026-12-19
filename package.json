@@ -7,10 +7,7 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "check": "wrangler deploy --dry-run --outdir dist",
-    "test": "node --test",
-    "build:phonecheck": "esbuild scripts/gemini-iphone-check.entry.mjs --bundle --format=esm --target=safari15.4 --outfile=mobile/Gemini-Connection-Check.js",
-    "pretest": "npm run build:phonecheck && npm run build:webviewcheck",
-    "build:webviewcheck": "esbuild scripts/gemini-webview-check.entry.mjs --bundle --format=esm --target=safari15.4 --outfile=mobile/Gemini-WebView-Check.js"
+    "test": "node --test"
   },
   "devDependencies": {
     "esbuild": "0.28.1",

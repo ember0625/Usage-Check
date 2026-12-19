@@ -304,13 +304,20 @@ const ui = { raw: {}, confirm: null, refreshing: false, widgetOpen: false, servi
 const SERVICES = SERVICE_LIST.map((s) => s.id);
 const flows = { paste: {}, device: {} };
 
-// ---- Claude·Antigravity 연결 (코드 붙여넣기 방식) ----
+// ---- Claude·Gemini·Antigravity 연결 (코드 붙여넣기 방식) ----
 // 새 탭에서 로그인하면 그 페이지에 코드가 나와요. 그 코드를 이 화면에 붙여넣어요.
+// (Gemini는 코드 대신 로그인 뒤 열리는 http://localhost… 주소 전체를 붙여넣어요)
 
 const PASTE = {
   claude: {
     site: "Claude",
     steps: ["새 탭에서 Claude에 로그인하고 승인하세요.", "화면에 나오는 코드를 복사하세요.", "이 탭으로 돌아와 붙여넣고 '연결 완료'를 누르세요."],
+  },
+  gemini: {
+    site: "Google",
+    steps: ["새 탭에서 Gemini 구독에 쓰는 Google 계정으로 로그인하고 허용하세요.", "마지막에 '사이트에 연결할 수 없음' 화면이 나오면 정상이에요. 주소창을 눌러 http://localhost로 시작하는 주소 전체를 복사하세요.", "이 탭으로 돌아와 붙여넣고 '연결 완료'를 누르세요."],
+    placeholder: "여기에 http://localhost… 주소를 붙여넣기",
+    note: "참고: Gemini 앱인 것처럼 조회하는 비공식 방식이라 Google 약관 위반으로 볼 수 있어요. 또 이 로그인 토큰은 Gemini 말고도 여러 Google 권한을 받을 수 있어요. 토큰은 Cloudflare에만 저장되고, '연결 해제'를 누르면 Google에서도 폐기돼요.",
   },
   antigravity: {
     site: "Google",
@@ -343,7 +350,7 @@ function pasteButton(name, label) {
 function pastePanel(name) {
   const f = flows.paste[name];
   if (!f.open) return null;
-  const input = el("textarea", { rows: "3", placeholder: "여기에 코드를 붙여넣기" });
+  const input = el("textarea", { rows: "3", placeholder: PASTE[name].placeholder || "여기에 코드를 붙여넣기" });
   input.value = f.draft;
   input.addEventListener("input", () => { f.draft = input.value; });
   return el("div", { class: "panel" },
@@ -516,7 +523,7 @@ function renderFoot(name, s) {
   return foot;
 }
 
-// GitHub Actions가 갱신하는 서비스(Codex·Gemini)의 값이 45분 넘게 그대로일 때 알려줘요.
+// GitHub Actions가 갱신하는 서비스(Codex·Muse)의 값이 45분 넘게 그대로일 때 알려줘요.
 function relayStaleNote(u) {
   const last = Math.max(u.fetched_at || 0, u.error_at || 0);
   if (!last || Date.now() / 1000 - last <= 45 * 60) return null;
@@ -529,6 +536,12 @@ function logoEl(meta) {
   img.addEventListener("error", () => img.replaceWith(el("span", { class: "dot", style: "background:" + meta.color })));
   return img;
 }
+
+// 로그인 클라이언트 값(Cloudflare Secret)이 있어야 연결할 수 있는 서비스
+const SETUP_HINT = {
+  gemini: { secrets: "GEMINI_CLIENT_ID와 GEMINI_CLIENT_SECRET", docs: "https://github.com/ember0625/Usage-Check/blob/main/docs/gemini-setup.md", label: "Gemini 설정 방법" },
+  antigravity: { secrets: "ANTIGRAVITY_CLIENT_ID와 ANTIGRAVITY_CLIENT_SECRET", docs: "https://github.com/ember0625/Usage-Check#antigravity-연결", label: "Antigravity 설정 방법" },
+};
 
 function renderCard(name) {
   const meta = PROVIDERS[name];
@@ -543,8 +556,10 @@ function renderCard(name) {
   if (SECRET_INFO[name]) return renderSecretCard(name, card, s);
 
   if (!s.connected && s.configured === false) {
+    const hint = SETUP_HINT[name];
     card.append(el("div", { class: "status-row" }, el("span", { class: "status-text" }, "설정 필요")));
-    card.append(el("p", { class: "note" }, "Cloudflare → 이 Worker → Settings → Variables and Secrets에 ANTIGRAVITY_CLIENT_ID와 ANTIGRAVITY_CLIENT_SECRET을 Secret으로 넣으면 연결할 수 있어요. (README의 'Antigravity 연결' 참고)"));
+    card.append(el("p", { class: "note" }, "Cloudflare → 이 Worker → Settings → Variables and Secrets에 " + hint.secrets + "을 Secret으로 넣으면 연결할 수 있어요."));
+    card.append(el("a", { class: "text-btn", href: hint.docs, target: "_blank", rel: "noopener noreferrer" }, hint.label));
     return card;
   }
   if (!s.connected) {
@@ -560,7 +575,7 @@ function renderCard(name) {
     card.append(el("div", { class: "windows" }, u.windows.map(renderWindow)));
   } else if (!u) {
     card.append(el("p", { class: "empty" }, s.relay
-      ? "GitHub Actions의 첫 갱신을 기다리는 중이에요. 레포 → Actions → 'Codex·Gemini·Muse 사용량 중계' → Run workflow로 바로 실행할 수 있어요."
+      ? "GitHub Actions의 첫 갱신을 기다리는 중이에요. 레포 → Actions → 'Codex·Muse 사용량 중계' → Run workflow로 바로 실행할 수 있어요."
       : "아직 사용량이 없어요. 새로고침을 눌러보세요."));
   } else {
     card.append(el("p", { class: "empty" }, "사용량 정보가 없어요."));
@@ -569,13 +584,8 @@ function renderCard(name) {
   return card;
 }
 
-// Gemini·Muse 인증은 GitHub Secret에서만 관리해요. 화면에는 쿠키 입력란을 만들지 않아요.
+// Muse 인증은 GitHub Secret에서만 관리해요. 화면에는 쿠키 입력란을 만들지 않아요.
 const SECRET_INFO = {
-  gemini: {
-    note: "Gemini 앱 · 5시간 / 주간 한도", secret: "GEMINI_COOKIE",
-    docs: "https://github.com/ember0625/Usage-Check/blob/main/docs/gemini-setup.md", docsLabel: "Gemini 연결·해제 방법",
-    site: "https://gemini.google.com/usage", siteLabel: "Google에서 사용량 확인",
-  },
   muse: {
     note: "Muse 앱 · 주간 한도", secret: "MUSE_COOKIE",
     docs: "https://github.com/ember0625/Usage-Check/blob/main/docs/muse-setup.md", docsLabel: "Muse 연결·해제 방법",
@@ -605,29 +615,16 @@ function renderSecretCard(name, card, s) {
   if (s.connected && u && u.topup_tokens > 0) foot.append(el("span", { class: "meta" }, "추가 토큰 " + tokenCount(u.topup_tokens) + " 남음"));
   const meta = [];
   if (u && u.fetched_at) meta.push("최근 갱신: " + ago(u.fetched_at));
-  // Gemini는 아이폰 위젯(Scriptable 브라우저)이 직접 조회해 올려요.
-  const phone = u && u.via === "phone";
-  if (s.connected) meta.push(phone ? "아이폰 위젯으로 갱신" : "GitHub Actions로 갱신");
+  if (s.connected) meta.push("GitHub Actions로 갱신");
   if (meta.length) foot.append(el("span", { class: "meta" }, meta.join(" · ")));
   // 로그인 만료 안내는 쿠키를 바꾸는 방법까지 담고 있어서 그대로 보여줘요.
   if (u && !u.ok && s.connected) foot.append(el("span", { class: "err" }, u.needs_reconnect ? u.error : "갱신 실패: " + (u.error || "")));
-  if (phone) {
-    const last = Math.max(u.fetched_at || 0, u.error_at || 0);
-    if (last && Date.now() / 1000 - last > 2 * 3600) {
-      // 홈 화면 위젯은 백그라운드에서 조회하지 못할 때가 있어서 오류가 아니라 안내로 보여줘요.
-      foot.append(el("p", { class: "note" }, "아이폰에서 " + ago(last) + " 조회한 값이에요. 위젯의 새로고침을 누르거나 Scriptable 앱에서 스크립트를 실행하면 바로 갱신돼요."));
-    }
-    if (u.needs_reconnect) foot.append(el("p", { class: "note" }, "Scriptable 앱에서 위젯 스크립트를 직접 실행하면 Google 로그인 화면이 떠요."));
-  } else {
-    const stale = s.connected && u && relayStaleNote(u);
-    if (stale) foot.append(stale);
-    const waiting = relayWaitNote(name);
-    if (waiting) foot.append(waiting);
-    if (name === "gemini") {
-      foot.append(el("p", { class: "note" }, "Gemini는 아이폰 위젯이 조회해요. 아래 'iOS 위젯'에서 스크립트를 다시 복사해 Scriptable에 붙여넣고, 앱에서 한 번 실행해 Google에 로그인하세요."));
-    } else if (!s.connected || (u && u.needs_reconnect)) {
-      foot.append(el("p", { class: "note" }, "GitHub의 " + info.secret + "를 등록·갱신한 뒤 'Codex·Gemini·Muse 사용량 중계'를 실행하세요. 로그인 쿠키는 채팅에 보내지 마세요."));
-    }
+  const stale = s.connected && u && relayStaleNote(u);
+  if (stale) foot.append(stale);
+  const waiting = relayWaitNote(name);
+  if (waiting) foot.append(waiting);
+  if (!s.connected || (u && u.needs_reconnect)) {
+    foot.append(el("p", { class: "note" }, "GitHub의 " + info.secret + "를 등록·갱신한 뒤 'Codex·Muse 사용량 중계'를 실행하세요. 로그인 쿠키는 채팅에 보내지 마세요."));
   }
   foot.append(el("a", { class: "text-btn", href: info.docs, target: "_blank", rel: "noopener noreferrer" }, info.docsLabel));
   foot.append(el("a", { class: "text-btn", href: info.site, target: "_blank", rel: "noopener noreferrer" }, info.siteLabel));
