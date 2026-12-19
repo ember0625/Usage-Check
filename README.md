@@ -1,7 +1,7 @@
 # AI 사용량 (Usage-Check)
 
 Claude·Codex·Gemini·Muse 앱의 **사용 한도(5시간·주간)를 휴대폰에서 한눈에** 보는 개인용 대시보드예요.
-내 Cloudflare 계정(무료)에 내 사이트로 설치해서 쓰고, **Claude·Codex는 휴대폰만으로 설치할 수 있어요.** Gemini·Muse 자동 조회는 별도로 로그인 쿠키 등록이 필요합니다.
+내 Cloudflare 계정(무료)에 내 사이트로 설치해서 쓰고, **Claude·Codex는 휴대폰만으로 설치할 수 있어요.** Gemini는 Cloudflare Secret 두 개를 넣은 뒤 카드에서 Google 로그인, Muse는 로그인 쿠키 등록이 필요합니다.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/ember0625/Usage-Check)
 
@@ -9,12 +9,12 @@ Claude·Codex·Gemini·Muse 앱의 **사용 한도(5시간·주간)를 휴대폰
 |---|---|
 | **Claude** (Pro/Max) | 5시간 한도, 주간 한도. 앱·웹·Claude Code 사용량이 모두 합쳐진 값이에요 |
 | **Codex** (ChatGPT 플랜) | Codex 5시간·주간 한도 (CLI·클라우드·IDE 공용). ChatGPT 일반 채팅 한도는 아니에요 |
-| **Gemini 앱** | 앱의 5시간·주간 한도. iOS 위젯(Scriptable)에서 Google에 한 번 로그인하면 위젯이 직접 조회해요 ([안내](docs/gemini-setup.md)) |
+| **Gemini 앱** | 앱의 5시간·주간 한도. 카드에서 Google 로그인 후 주소를 붙여넣으면 Cloudflare가 직접 조회해요. ⚠️ 약관 위반 소지가 있어요 ([안내](docs/gemini-setup.md)) |
 | **Grok** | 구독 공용 주간 사용률과 초기화 시각. 대시보드의 Grok 카드에서 아이폰으로 로그인·승인해요. 대시보드와 2×2 위젯에 주간 한도만 표시해요 |
 | **Antigravity** (Google AI Pro/Ultra) | Gemini 모델, Claude·GPT 모델 각각의 5시간·주간 한도. 카드에서 Google 로그인 후 코드를 붙여넣어요. ⚠️ 약관 위반 소지가 있어요 (아래 참고) |
 | **Muse 앱** (Meta) | 앱의 주간 한도와 남은 추가 토큰. muse.ai 로그인 쿠키를 GitHub Secret에 별도로 등록해야 해요 |
 
-- 15분마다 자동 갱신 (Claude는 Cloudflare, Codex·Gemini·Muse는 GitHub Actions가 조회)
+- 15분마다 자동 갱신 (Claude·Gemini·Grok·Antigravity는 Cloudflare, Codex·Muse는 GitHub Actions가 조회)
 - 사용량에 따라 색이 바뀌어요 (50% 미만 초록, 50% 이상 노랑, 80% 이상 빨강 — iOS 배터리 위젯과 같은 시스템 색)
 - 막대의 색은 실제 사용률을, 바탕의 밝은 음영은 초기화 주기 중 지난 시간의 비율을 보여줘요.
 - 표시할 서비스와 순서: 대시보드 아래 **표시할 서비스**에서 스위치로 끄고 켜고, ↑↓로 순서를 바꿔요. 대시보드와 위젯이 이 순서를 따라요. 끈 서비스는 숨고 자동 조회도 멈춰요 (연결은 유지)
@@ -41,7 +41,7 @@ Grok 화면에서 같은 인증 코드인지 확인하고 개인 계정으로 �
 
 - **비공식 방식이에요.** Claude Code와 Codex CLI가 로그인하고 사용량을 조회하는 방식을 그대로 빌려 써요.
   공식 기능이 아니라서 언제든 바뀌거나 막힐 수 있고, 각 서비스 약관상 **회색지대**예요. 사용 여부는 본인이 판단해 주세요.
-- **각자 자기 사이트를 설치해서 쓰는 방식이에요.** Claude·Codex 로그인 토큰은 내 Cloudflare 계정에 저장되고, Codex 조회용 access token은 실행 중인 내 GitHub Actions에 전달돼요. Gemini 로그인 쿠키는 내 GitHub Actions Secret에 저장돼요.
+- **각자 자기 사이트를 설치해서 쓰는 방식이에요.** Claude·Codex 로그인 토큰은 내 Cloudflare 계정에 저장되고, Codex 조회용 access token은 실행 중인 내 GitHub Actions에 전달돼요. Gemini 로그인 토큰도 내 Cloudflare 계정에 저장돼요. Muse 로그인 쿠키는 내 GitHub Actions Secret에 저장돼요.
   다른 사람의 사이트에 내 계정을 연결하지 마세요.
 - 대시보드는 **사용량을 읽기만** 해요. Claude는 프로필·사용량 조회 권한만 요청해요.
   Codex 토큰은 Codex CLI와 같은 권한이라, 사이트 비밀번호를 꼭 길게 정해 주세요.
@@ -50,7 +50,7 @@ Grok 화면에서 같은 인증 코드인지 확인하고 개인 계정으로 �
 
 - GitHub 계정
 - Cloudflare 계정 (무료, 카드 등록 필요 없음)
-- 휴대폰 브라우저 (Claude·Codex 설치는 PC 없이 가능; Gemini는 Safari 확장 프로그램과 별도 연결 확인 필요)
+- 휴대폰 브라우저 (설치와 연결 모두 PC 없이 가능)
 
 ## 설치하기 (약 15분)
 
@@ -95,7 +95,7 @@ Codex 사용량은 chatgpt.com이 Cloudflare에서 오는 요청을 막아서, *
    - `WORKER_URL`: 2단계에서 메모한 주소 (예: `https://usage-check.내이름.workers.dev`)
 3. 내 레포 → **Actions** 탭으로 가요.
    - 워크플로를 켜라는 안내가 보이면 켜 주세요.
-   - **Codex·Gemini·Muse 사용량 중계 → Run workflow**를 눌러 한 번 바로 실행해요.
+   - **Codex·Muse 사용량 중계 → Run workflow**를 눌러 한 번 바로 실행해요.
 
 ### 4단계. 계정 연결하기
 
@@ -115,7 +115,7 @@ Codex 사용량은 chatgpt.com이 Cloudflare에서 오는 요청을 막아서, *
 
 ## Gemini 앱 연결 (선택)
 
-[Gemini 자동 조회 설정 안내](docs/gemini-setup.md)를 따라 `GEMINI_COOKIE`를 GitHub Actions Secret에 등록해 주세요. 기존 중계 작업이 Codex와 Gemini를 함께 조회합니다. 쿠키 만료 시 재등록이 필요할 수 있으며, 아이폰 Safari 확장에서 쿠키를 내보내 Scriptable로 조회하는 방식은 실계정에서 확인했습니다. GitHub 서버의 실계정 조회도 확인했습니다. 설정 후 중계를 실행하고 대시보드 수치를 확인해 주세요. PC는 필요하지 않습니다.
+[Gemini 연결 안내](docs/gemini-setup.md)를 따라 Cloudflare에 `GEMINI_CLIENT_ID`·`GEMINI_CLIENT_SECRET` Secret을 넣고, Gemini 카드에서 Google에 로그인해 주세요. Gemini 데스크톱 앱과 같은 로그인으로 Cloudflare가 15분마다 직접 조회해요. ⚠️ 공식 공개 API가 아니라서 Google 약관 위반으로 볼 수 있고, 로그인 토큰이 Gemini 말고도 여러 Google 권한을 받을 수 있어요. 위험을 이해한 경우에만 연결하세요. PC는 필요하지 않습니다.
 
 ## Muse 앱 연결 (선택)
 
@@ -123,9 +123,9 @@ Codex 사용량은 chatgpt.com이 Cloudflare에서 오는 요청을 막아서, *
 
 ## 선택 기능
 
-### 새로고침하면 Codex·Gemini도 바로 조회하기
+### 새로고침하면 Codex·Muse도 바로 조회하기
 
-`GITHUB_TOKEN`을 넣지 않으면 Codex·Gemini는 15분마다 자동으로만 갱신돼요.
+`GITHUB_TOKEN`을 넣지 않으면 Codex·Muse는 15분마다 자동으로만 갱신돼요.
 토큰을 넣으면 새로고침을 누를 때 GitHub Actions를 바로 실행해요. 보통 1~2분 뒤 반영돼요.
 GitHub의 예약 실행이 밀려서 값이 15분 넘게 오래되면, Cloudflare·사이트·위젯이 알아서 실행을 요청하기도 해요. 요청은 3분에 한 번까지만 해요.
 
@@ -185,11 +185,11 @@ GitHub의 예약 실행이 밀려서 값이 15분 넘게 오래되면, Cloudflar
 [휴대폰 브라우저 / 위젯]
         │ 비밀번호 로그인
         ▼
-[내 Cloudflare Worker] ── 15분마다 ──▶ Anthropic: Claude, x.ai: Grok, Google Cloud Code: Antigravity 사용량 조회
+[내 Cloudflare Worker] ── 15분마다 ──▶ Anthropic: Claude, Google: Gemini 앱, x.ai: Grok, Google Cloud Code: Antigravity 사용량 조회
         ▲    │
         │    └─ 저장소(Durable Object): 토큰·사용량 저장, 토큰 갱신은 한 번에 하나씩 처리
         │
-[내 GitHub Actions] ── 15분마다 ──▶ chatgpt.com: Codex 사용량, gemini.google.com: Gemini 앱, muse.ai: Muse 앱 사용량 조회 → Worker에 올림
+[내 GitHub Actions] ── 15분마다 ──▶ chatgpt.com: Codex 사용량, muse.ai: Muse 앱 사용량 조회 → Worker에 올림
 ```
 
 ```
@@ -199,8 +199,7 @@ src/tokens.js   토큰·사용량 저장소 (Durable Object)
 src/claude.js   Claude 로그인(OAuth, 코드 붙여넣기)과 사용량 조회
 src/codex.js    Codex 로그인(기기 코드)과 토큰 갱신
 src/antigravity.js, src/antigravity-protocol.js   Antigravity 로그인(Google OAuth, 코드 붙여넣기)과 사용량 조회
-src/gemini.js   Gemini 앱 사용량 정규화·중계 입력 검증
-scripts/gemini-relay.mjs   Gemini 앱 조회 중계 (쿠키는 GitHub Secret)
+src/gemini.js, src/gemini-protocol.js   Gemini 앱 로그인(Google OAuth, 주소 붙여넣기)과 사용량 조회(protobuf)
 src/muse.js     Muse 앱 사용량 정규화·중계 입력 검증
 scripts/muse-relay.mjs   Muse 앱 조회 중계 (쿠키는 GitHub Secret)
 src/page.js     대시보드 화면

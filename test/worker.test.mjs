@@ -22,8 +22,8 @@ before(async () => {
   await kv.put("session:test-session", "1");
 });
 after(async () => { await mf?.dispose(); });
-const usage = { windows: [{ id: "GXU_FIVE_HOURLY", label: "5시간", used_percent: 24, resets_at: 1800000000 }] };
-const send = (payload, secret = "test-relay") => mf.dispatchFetch("https://worker.test/relay/gemini/usage", {
+const usage = { windows: [{ id: "weekly", label: "주간", used_percent: 24, resets_at: 1800000000 }] };
+const send = (payload, secret = "test-relay") => mf.dispatchFetch("https://worker.test/relay/muse/usage", {
   method: "POST", headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json", "X-GitHub-Repository": "owner/repo" }, body: JSON.stringify(payload),
 });
 // 사용량·중계 시각·로그인 토큰은 KV가 아니라 Durable Object(tokens.js)에 저장돼요.
@@ -32,46 +32,46 @@ const dashboard = (suffix = "") => mf.dispatchFetch("https://worker.test/api/usa
 
 test("relay auth, validated storage, errors, widget and cookie removal work through the real Worker", async () => {
   assert.equal((await send({ ok: true, data: usage }, "wrong")).status, 401);
-  assert.equal(await state("usage:gemini"), null);
+  assert.equal(await state("usage:muse"), null);
   assert.equal((await send({ ok: true, data: { windows: [{ ...usage.windows[0], used_percent: "24" }] } })).status, 400);
   assert.equal((await send({ ok: true, data: { ...usage, cookie: "must-not-store" } })).status, 200);
   let result = await (await dashboard()).json();
-  assert.equal(result.gemini.connected, true);
-  assert.equal(result.gemini.usage.windows[0].used_percent, 24);
-  assert.equal(result.gemini.usage.cookie, undefined);
+  assert.equal(result.muse.connected, true);
+  assert.equal(result.muse.usage.windows[0].used_percent, 24);
+  assert.equal(result.muse.usage.cookie, undefined);
   assert.equal(result.claude.connected, false);
   assert.equal(result.codex.connected, false);
-  const timestamp = result.gemini.usage.fetched_at;
+  const timestamp = result.muse.usage.fetched_at;
 
-  // Gemini-only setup can trigger the existing combined workflow.
+  // Muse-only setup can trigger the existing combined workflow.
   result = await (await dashboard("?refresh=1")).json();
-  assert.equal(result.gemini.dispatch.started, true);
+  assert.equal(result.muse.dispatch.started, true);
   assert.equal(outbound.length, 1);
   assert.ok(outbound[0].includes("owner/repo/actions/workflows/codex-usage.yml/dispatches"));
   result = await (await dashboard("?refresh=1")).json();
-  assert.equal(result.gemini.dispatch.reason, "recent");
+  assert.equal(result.muse.dispatch.reason, "recent");
 
   await send({ ok: false, code: "auth", error: "must-not-store" });
   result = await (await dashboard()).json();
-  assert.equal(result.gemini.usage.ok, false);
-  assert.equal(result.gemini.usage.needs_reconnect, true);
-  assert.equal(result.gemini.usage.windows[0].used_percent, 24);
-  assert.equal(result.gemini.usage.fetched_at, timestamp);
+  assert.equal(result.muse.usage.ok, false);
+  assert.equal(result.muse.usage.needs_reconnect, true);
+  assert.equal(result.muse.usage.windows[0].used_percent, 24);
+  assert.equal(result.muse.usage.fetched_at, timestamp);
   assert.ok(!JSON.stringify(result).includes("must-not-store"));
 
   await kv.put("widget:key", "test-widget");
   assert.equal((await mf.dispatchFetch("https://worker.test/api/widget?key=wrong")).status, 401);
   const widget = await (await mf.dispatchFetch("https://worker.test/api/widget?key=test-widget")).json();
-  assert.equal(widget.gemini.windows[0].used_percent, 24);
-  assert.equal(widget.gemini.ok, false);
+  assert.equal(widget.muse.windows[0].used_percent, 24);
+  assert.equal(widget.muse.ok, false);
 
   await send({ ok: true, data: usage });
   result = await (await dashboard()).json();
-  assert.equal(result.gemini.usage.needs_reconnect, undefined);
+  assert.equal(result.muse.usage.needs_reconnect, undefined);
   await send({ ok: false, code: "not_configured" });
   result = await (await dashboard()).json();
-  assert.equal(result.gemini.connected, false);
-  assert.equal(result.gemini.usage.windows, undefined);
+  assert.equal(result.muse.connected, false);
+  assert.equal(result.muse.usage.windows, undefined);
 });
 
 test("generated dashboard and Scriptable scripts parse", () => {
@@ -86,23 +86,23 @@ test("generated dashboard and Scriptable scripts parse", () => {
 
 test("stale dashboard and widget share refresh requests and newly relayed results", async () => {
   await send({ ok: true, data: usage });
-  const old = await state("usage:gemini");
+  const old = await state("usage:muse");
   old.fetched_at = Math.floor(Date.now() / 1000) - 3600;
-  await store.setState("usage:gemini", old);
+  await store.setState("usage:muse", old);
   await store.setState("dispatch:codex", null);
   const count = outbound.length;
   const page = await (await dashboard()).json();
-  assert.equal(page.gemini.dispatch.started, true);
+  assert.equal(page.muse.dispatch.started, true);
   assert.equal(outbound.length, count + 1);
   const pending = await (await mf.dispatchFetch("https://worker.test/api/widget?key=test-widget&refresh=1")).json();
-  assert.equal(pending.gemini.refreshing, true);
+  assert.equal(pending.muse.refreshing, true);
   assert.equal(outbound.length, count + 1, "widget reuses the in-flight request");
   await send({ ok: true, data: { windows: [{ ...usage.windows[0], used_percent: 31 }] } });
   const latestPage = await (await dashboard()).json();
   const latestWidget = await (await mf.dispatchFetch("https://worker.test/api/widget?key=test-widget")).json();
-  assert.equal(latestPage.gemini.usage.windows[0].used_percent, 31);
-  assert.equal(latestWidget.gemini.windows[0].used_percent, 31);
-  assert.equal(latestWidget.gemini.refreshing, false);
+  assert.equal(latestPage.muse.usage.windows[0].used_percent, 31);
+  assert.equal(latestWidget.muse.windows[0].used_percent, 31);
+  assert.equal(latestWidget.muse.refreshing, false);
   assert.equal(outbound.length, count + 1);
 });
 

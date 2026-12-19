@@ -13,7 +13,7 @@ test("late relay results clear the timeout for each provider when its result arr
     dispatch: { started: true, at: start },
     usage: { ok: true, fetched_at: start - 60 },
   });
-  const data = { codex: provider(), gemini: provider() };
+  const data = { codex: provider(), muse: provider() };
   const app = runInNewContext(
     script.slice(0, script.lastIndexOf('$("#refresh").addEventListener')) +
       "\nrender = () => {}; ({ load, relayWait })",
@@ -26,18 +26,18 @@ test("late relay results clear the timeout for each provider when its result arr
 
   await app.load(false);
   delete data.codex.dispatch;
-  delete data.gemini.dispatch;
+  delete data.muse.dispatch;
   now += 151;
   await app.load(false);
   assert.match(app.relayWait.codex.error, /아직 도착하지/);
-  assert.match(app.relayWait.gemini.error, /아직 도착하지/);
+  assert.match(app.relayWait.muse.error, /아직 도착하지/);
 
   data.codex.usage.fetched_at = now;
   await app.load(false);
   assert.equal(app.relayWait.codex, undefined);
-  assert.match(app.relayWait.gemini.error, /아직 도착하지/);
+  assert.match(app.relayWait.muse.error, /아직 도착하지/);
 
-  data.gemini.usage = { ok: false, fetched_at: start - 60, error_at: now };
+  data.muse.usage = { ok: false, fetched_at: start - 60, error_at: now };
   await app.load(false);
-  assert.equal(app.relayWait.gemini, undefined);
+  assert.equal(app.relayWait.muse, undefined);
 });

@@ -1,5 +1,5 @@
 // Antigravity 로그인·응답 해석 (저장소와 상관없는 부분). antigravity.js와 tokens.js가 같이 써요.
-import { AuthExpiredError, readError, request, toEpochSeconds } from "./util.js";
+import { AuthExpiredError, readError, request, secretValue, toEpochSeconds } from "./util.js";
 
 export const TOKEN_URL = "https://oauth2.googleapis.com/token";
 
@@ -8,11 +8,6 @@ export const TOKEN_URL = "https://oauth2.googleapis.com/token";
  * GitHub이 비밀값으로 보고 공개 레포에 올리는 걸 막아서 Cloudflare Secret에 넣어 써요.
  * (ANTIGRAVITY_CLIENT_ID, ANTIGRAVITY_CLIENT_SECRET — README 참고)
  */
-// 휴대폰에서 Secret을 넣다 보면 이름 줄·따옴표·공백이 같이 들어가기 쉬워서, 마지막 값만 써요.
-// 예: "ANTIGRAVITY_CLIENT_ID\n1071…apps.googleusercontent.com" → "1071…apps.googleusercontent.com"
-function secretValue(raw) {
-  return String(raw || "").replace(/["'`]/g, " ").trim().split(/\s+/).pop() || "";
-}
 
 export function oauthClient(env) {
   const id = secretValue(env?.ANTIGRAVITY_CLIENT_ID);

@@ -24,7 +24,7 @@ if (!workerUrl || !secret) {
 const auth = { Authorization: `Bearer ${secret}` };
 // 새로고침 때 Worker가 이 레포의 워크플로를 실행할 수 있게 레포 이름을 알려줘요. (Actions가 자동으로 넣어주는 값)
 const repoHeader = process.env.GITHUB_REPOSITORY ? { "X-GitHub-Repository": process.env.GITHUB_REPOSITORY } : {};
-// 응답이 멈춰도 워크플로가 끝까지 기다리지 않게 모든 요청에 시간 제한을 둬요. (gemini-relay.mjs와 같음)
+// 응답이 멈춰도 워크플로가 끝까지 기다리지 않게 모든 요청에 시간 제한을 둬요.
 const TIMEOUT = 20000;
 
 async function getToken(force) {

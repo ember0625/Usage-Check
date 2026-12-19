@@ -44,6 +44,12 @@ export function toEpochSeconds(v) {
 
 export class AuthExpiredError extends Error {}
 
+// 휴대폰에서 Secret을 넣다 보면 이름 줄·따옴표·공백이 같이 들어가기 쉬워서, 마지막 값만 써요.
+// 예: "ANTIGRAVITY_CLIENT_ID\n1071…apps.googleusercontent.com" → "1071…apps.googleusercontent.com"
+export function secretValue(raw) {
+  return String(raw || "").replace(/["'`]/g, " ").trim().split(/\s+/).pop() || "";
+}
+
 /**
  * 시간 제한이 있는 fetch. 토큰 갱신은 TokenStore에서 한 번에 하나씩 처리돼서,
  * 응답이 멈추면 다른 요청이 계속 기다리게 돼요. 그래서 모든 외부 요청에 제한을 둬요.

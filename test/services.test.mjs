@@ -35,10 +35,10 @@ test("every service has a unique id, a title, a color and an embedded logo", () 
     assert.ok(BRAND_LOGOS[s.id]?.startsWith("data:image/png;base64,"), s.id + " logo");
     assert.ok(["paste", "device", "secret"].includes(s.login), s.id + " login");
   }
-  assert.deepEqual(TOKEN_SERVICES, SERVICE_IDS.filter((id) => id !== "gemini" && id !== "muse"));
-  assert.deepEqual(idsWithLogin("paste"), ["claude", "antigravity"]);
-  assert.deepEqual(RELAY_SERVICES, ["codex", "gemini", "muse"]);
-  assert.deepEqual(SECRET_SERVICES, ["gemini", "muse"]);
+  assert.deepEqual(TOKEN_SERVICES, SERVICE_IDS.filter((id) => id !== "muse"));
+  assert.deepEqual(idsWithLogin("paste"), ["claude", "gemini", "antigravity"]);
+  assert.deepEqual(RELAY_SERVICES, ["codex", "muse"]);
+  assert.deepEqual(SECRET_SERVICES, ["muse"]);
 });
 
 test("the Worker and the token store know every service", async () => {

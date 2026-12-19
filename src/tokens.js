@@ -12,11 +12,12 @@ import { refreshTokens as refreshClaude } from "./claude.js";
 import { refreshTokens as refreshCodex } from "./codex.js";
 import { refreshTokens as refreshGrok, startDevice, pollDevice, publicDevice } from "./grok-protocol.js";
 import { refreshTokens as refreshAntigravity } from "./antigravity-protocol.js";
+import { refreshTokens as refreshGemini } from "./gemini-protocol.js";
 import { AuthExpiredError } from "./util.js";
 import { TOKEN_SERVICES } from "./services.js";
 
 // 토큰을 저장하는 서비스(services.js의 TOKEN_SERVICES)마다 토큰 갱신 방법이 있어야 해요. (테스트가 확인해요)
-export const REFRESHERS = { claude: refreshClaude, codex: refreshCodex, grok: refreshGrok, antigravity: refreshAntigravity };
+export const REFRESHERS = { claude: refreshClaude, codex: refreshCodex, gemini: refreshGemini, grok: refreshGrok, antigravity: refreshAntigravity };
 const LEGACY_KV_KEYS = { claude: "claude:tokens", codex: "codex:tokens" };
 // 만료 10분 전부터 미리 갱신해요.
 const REFRESH_MARGIN = 600;
@@ -212,6 +213,8 @@ export function tokenStore(env) {
   return {
     put: (name, tokens) => stub.write(name, tokens),
     remove: (name) => stub.write(name, null),
+    // 저장된 토큰을 갱신하지 않고 그대로 읽어요. (연결 해제 때 폐기용)
+    read: (name) => stub.read(name),
     history: () => stub.history(),
     getOne: async (key) => (await stub.getState([key]))[key],
     overview: (keys) => stub.overview(keys),

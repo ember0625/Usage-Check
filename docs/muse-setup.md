@@ -6,7 +6,7 @@ Meta의 **Muse 앱**(muse.ai 에이전트 앱)의 **주간 사용률과 초기�
 
 ## 1. 아이폰에서 쿠키 내보내기
 
-[Gemini 안내](gemini-setup.md#1-아이폰에서-현재-사이트-쿠키-내보내기)와 같은 Cookie-Editor 확장을 사용합니다.
+Safari 확장 프로그램 [Cookie-Editor](https://apps.apple.com/kr/app/cookie-editor/id6446215341)를 사용합니다. 개발자 이름은 **Christophe Gagnier**입니다. 비슷한 이름의 앱과 구분하세요. 앱을 설치해 한 번 연 뒤, Safari의 확장 프로그램 메뉴(또는 설정 앱 → Safari → 확장 프로그램)에서 켭니다.
 
 1. **Safari 일반 탭**에서 [muse.ai 설정](https://muse.ai/settings)을 열고 로그인합니다. 사용량이 보이는지 확인합니다.
 2. 그 페이지에서 Safari 메뉴 → Cookie-Editor를 열고 현재 사이트 접근을 허용합니다.
@@ -16,7 +16,7 @@ Meta의 **Muse 앱**(muse.ai 에이전트 앱)의 **주간 사용률과 초기�
 
 1. GitHub 저장소 → Settings → Secrets and variables → Actions → New repository secret.
 2. 이름 `MUSE_COOKIE`, 값은 내보낸 JSON 또는 Header String **그대로** 등록합니다.
-3. Actions → **Codex·Gemini·Muse 사용량 중계** → **Run workflow**를 기본 브랜치에서 실행합니다.
+3. Actions → **Codex·Muse 사용량 중계** → **Run workflow**를 기본 브랜치에서 실행합니다.
 4. 대시보드의 Muse 수치를 [muse.ai 설정](https://muse.ai/settings)과 비교합니다.
 
 기본 브랜치가 아닌 브랜치에서 실행하면 **검사 전용**으로 동작해 사용률만 로그에 출력하고 Worker에는 보내지 않습니다. 쿠키·원본 응답·계정 식별자는 어느 경우에도 출력하지 않습니다.
@@ -25,7 +25,7 @@ Muse 로그인 쿠키는 사용량 전용 토큰이 아닙니다. **GitHub Secre
 
 ## 새로고침과 연결 해제
 
-- 갱신 주기와 즉시 조회는 Codex·Gemini와 같습니다(15분 예약 실행, `GITHUB_TOKEN`이 있으면 새로고침 시 중계 요청).
+- 갱신 주기와 즉시 조회는 Codex와 같습니다(15분 예약 실행, `GITHUB_TOKEN`이 있으면 새로고침 시 중계 요청).
 - 만료: muse.ai 설정 화면이 정상인지 확인한 다음 `MUSE_COOKIE`를 교체하고 중계를 실행합니다.
 - 해제: `MUSE_COOKIE` Secret을 삭제하고 중계를 실행합니다. 저장된 이전 Muse 사용량도 미설정 상태로 바뀝니다.
 - 다른 계정으로 변경: 먼저 해제를 완료한 다음 새 쿠키를 등록하세요.
