@@ -4,7 +4,7 @@
 // 주의: Google의 공식 공개 API가 아니라 Gemini 앱인 것처럼 조회하는 방식이에요. 읽기 전용이지만
 // Google이 약관 위반으로 볼 수 있고, 이 로그인 토큰은 Gemini 말고도 여러 Google 권한을 받을 수 있어요.
 import { tokenStore } from "./tokens.js";
-import { AuthExpiredError, getJson, pkce, putJson, randomToken, request } from "./util.js";
+import { AuthExpiredError, pkce, randomToken, request } from "./util.js";
 import { LOGIN_SCOPE, SCOPE_SETS, TOKEN_URL, oauthClient, parsePasted, rpcErrorMessage, scopeLevel, usageRows, windowsFromRows } from "./gemini-protocol.js";
 
 export { isConfigured, refreshTokens } from "./gemini-protocol.js";
@@ -14,14 +14,16 @@ const AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/auth";
 // 그 화면의 주소에 코드가 들어 있어서 주소를 복사해 붙여넣으면 돼요.
 const REDIRECT_URI = "http://localhost:8085";
 const USAGE_URL = "https://robinfrontend-pa.googleapis.com/$rpc/assistant.mobile.robin.RobinService/GetUsageInfo";
+// 로그인 중인 요청(PKCE 값). KV는 지역마다 늦게 반영될 수 있어서 저장소(Durable Object)에 둬요.
 const PENDING_KEY = "gemini:pending";
+const PENDING_TTL = 900;
 const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
 
 export async function startLogin(env) {
   const client = oauthClient(env);
   const { verifier, challenge } = await pkce();
   const state = randomToken(24);
-  await putJson(env.KV, PENDING_KEY, { verifier, state }, { expirationTtl: 900 });
+  await tokenStore(env).setState(PENDING_KEY, { verifier, state, exp: Math.floor(Date.now() / 1000) + PENDING_TTL });
   const url = new URL(AUTHORIZE_URL);
   url.search = new URLSearchParams({
     client_id: client.id,
@@ -39,7 +41,9 @@ export async function startLogin(env) {
 }
 
 export async function finishLogin(env, pasted) {
-  const pending = await getJson(env.KV, PENDING_KEY);
+  const store = tokenStore(env);
+  const saved = await store.getOne(PENDING_KEY);
+  const pending = saved && saved.exp > Date.now() / 1000 ? saved : null;
   if (!pending) throw new Error("로그인 시간이 지났어요. 'Google 로그인 열기'부터 다시 해주세요.");
   const { code, state, error } = parsePasted(pasted);
   if (error) throw new Error(`Google 로그인이 취소됐어요 (${error.slice(0, 40)}). 'Google 로그인 열기'부터 다시 해주세요.`);
@@ -60,15 +64,23 @@ export async function finishLogin(env, pasted) {
     }),
   });
   if (!res.ok) {
-    // 토큰 응답 본문에는 계정 정보가 있을 수 있어서 오류 이름만 보여줘요.
+    // 오류 응답의 이름·설명만 보여줘요. (토큰 오류 설명은 "Bad Request" 같은 짧은 문구예요)
     const data = await res.json().catch(() => ({}));
-    throw new Error(`토큰 교환 실패: HTTP ${res.status}${typeof data?.error === "string" ? " " + data.error.slice(0, 40) : ""}`);
+    const name = typeof data?.error === "string" ? " " + data.error.slice(0, 40) : "";
+    const why = typeof data?.error_description === "string" ? ` (${data.error_description.slice(0, 120)})` : "";
+    throw new Error(`토큰 교환 실패: HTTP ${res.status}${name}${why}${hintFor(data?.error)}`);
   }
   const data = await res.json();
   if (!data.refresh_token) throw new Error("Google이 갱신용 토큰을 주지 않았어요. 'Google 로그인 열기'부터 다시 해주세요.");
   // 로그인 때 받은 토큰에는 갱신 권한만 있어서, 처음 조회할 때 사용량 조회 권한으로 바로 갱신하게 만료 상태로 저장해요.
-  await tokenStore(env).put("gemini", { access_token: data.access_token, refresh_token: data.refresh_token, expires_at: 0, scope_level: 0 });
-  await env.KV.delete(PENDING_KEY);
+  await store.put("gemini", { access_token: data.access_token, refresh_token: data.refresh_token, expires_at: 0, scope_level: 0 });
+  await store.setState(PENDING_KEY, null);
+}
+
+function hintFor(error) {
+  if (error === "invalid_client") return " — Cloudflare의 GEMINI_CLIENT_SECRET 값을 다시 확인해 주세요.";
+  if (error === "invalid_grant") return " — 주소의 코드가 만료됐거나 이미 썼어요. '로그인 페이지 다시 열기'부터 다시 해 주세요.";
+  return "";
 }
 
 // 연결을 끊을 때 Google에서도 토큰을 폐기해요. (이 토큰은 여러 Google 권한을 받을 수 있어서)

@@ -44,10 +44,11 @@ export function toEpochSeconds(v) {
 
 export class AuthExpiredError extends Error {}
 
-// 휴대폰에서 Secret을 넣다 보면 이름 줄·따옴표·공백이 같이 들어가기 쉬워서, 마지막 값만 써요.
+// 휴대폰에서 Secret을 넣다 보면 이름 줄·따옴표·쉼표·공백이 같이 들어가기 쉬워서, 마지막 값만 써요.
 // 예: "ANTIGRAVITY_CLIENT_ID\n1071…apps.googleusercontent.com" → "1071…apps.googleusercontent.com"
+//     clientSecret: "GOCSPX-abc", → "GOCSPX-abc"  (소스 코드에서 줄째 복사한 경우)
 export function secretValue(raw) {
-  return String(raw || "").replace(/["'`]/g, " ").trim().split(/\s+/).pop() || "";
+  return String(raw || "").replace(/["'`,;]/g, " ").trim().split(/\s+/).pop() || "";
 }
 
 /**

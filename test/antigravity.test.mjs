@@ -54,6 +54,7 @@ test("client values pasted with their names, quotes or spaces still work", () =>
   const id = "123-abc.apps.googleusercontent.com";
   assert.deepEqual(oauthClient({ ANTIGRAVITY_CLIENT_ID: "ANTIGRAVITY_CLIENT_ID\n" + id + "\n", ANTIGRAVITY_CLIENT_SECRET: ' "s3cret" ' }), { id, secret: "s3cret" });
   assert.deepEqual(oauthClient({ ANTIGRAVITY_CLIENT_ID: id, ANTIGRAVITY_CLIENT_SECRET: "ANTIGRAVITY_CLIENT_SECRET s3cret" }), { id, secret: "s3cret" });
+  assert.deepEqual(oauthClient({ ANTIGRAVITY_CLIENT_ID: `"${id}",`, ANTIGRAVITY_CLIENT_SECRET: '"s3cret";' }), { id, secret: "s3cret" }, "trailing commas from copied source lines are dropped");
   assert.throws(() => oauthClient({ ANTIGRAVITY_CLIENT_ID: "oops", ANTIGRAVITY_CLIENT_SECRET: "s" }), /apps\.googleusercontent\.com/);
   assert.throws(() => oauthClient({}), /Secret이 없어요/);
 });

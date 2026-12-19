@@ -2,7 +2,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { SCOPE_SETS, fields, parsePasted, refreshTokens, usageRows, windowsFromRows } from "../src/gemini-protocol.js";
+import { SCOPE_SETS, fields, oauthClient, parsePasted, refreshTokens, usageRows, windowsFromRows } from "../src/gemini-protocol.js";
 import { AuthExpiredError } from "../src/util.js";
 
 // ---- protobuf 만들기 (테스트용) ----
@@ -58,8 +58,16 @@ test("the pasted localhost address, a bare code or a cancelled login are read", 
   assert.equal(parsePasted("http://localhost:8085/?error=access_denied&state=s1").error, "access_denied");
 });
 
+test("client values copied together with quotes, commas or their names still work", () => {
+  const id = "123-abc.apps.googleusercontent.com";
+  // 소스 코드에서 줄째 복사한 경우
+  assert.deepEqual(oauthClient({ GEMINI_CLIENT_ID: `clientId: "${id}",`, GEMINI_CLIENT_SECRET: 'clientSecret: "GOCSPX-a_b-c",' }), { id, secret: "GOCSPX-a_b-c" });
+  assert.deepEqual(oauthClient({ GEMINI_CLIENT_ID: id, GEMINI_CLIENT_SECRET: "GEMINI_CLIENT_SECRET\nGOCSPX-x\n" }), { id, secret: "GOCSPX-x" });
+  assert.throws(() => oauthClient({ GEMINI_CLIENT_ID: id, GEMINI_CLIENT_SECRET: "oops" }), /GOCSPX-/);
+});
+
 test("token refresh asks for the narrowest scope first and moves on only when Google refuses that scope", async () => {
-  const env = { GEMINI_CLIENT_ID: "1-x.apps.googleusercontent.com", GEMINI_CLIENT_SECRET: "s" };
+  const env = { GEMINI_CLIENT_ID: "1-x.apps.googleusercontent.com", GEMINI_CLIENT_SECRET: "GOCSPX-s" };
   const calls = [];
   const real = globalThis.fetch;
   try {
@@ -87,7 +95,7 @@ before(async () => {
   mf = new Miniflare(convertV4MiniflareOptions({ workers: [{ name: "usage-check",
     modules: true, script: built.outputFiles[0].text, compatibilityDate: "2026-09-01",
     kvNamespaces: ["KV"], durableObjects: { TOKENS: { className: "TokenStore", useSQLite: true } },
-    bindings: { DASHBOARD_PASSWORD: "pw", GEMINI_CLIENT_ID: "test-gemini.apps.googleusercontent.com", GEMINI_CLIENT_SECRET: "gem-secret" },
+    bindings: { DASHBOARD_PASSWORD: "pw", GEMINI_CLIENT_ID: "test-gemini.apps.googleusercontent.com", GEMINI_CLIENT_SECRET: "GOCSPX-test" },
     outboundService: async (req) => {
       const url = new URL(req.url);
       const body = req.method === "POST" ? new Uint8Array(await req.arrayBuffer()) : new Uint8Array(0);
@@ -138,7 +146,7 @@ test("login, scope fallback, usage, re-login after 401 and disconnect work end t
   const scopesAsked = [];
   google["www.googleapis.com/oauth2/v4/token"] = (body) => {
     const p = new URLSearchParams(body);
-    assert.equal(p.get("client_secret"), "gem-secret");
+    assert.equal(p.get("client_secret"), "GOCSPX-test");
     if (p.get("grant_type") === "authorization_code") {
       assert.equal(p.get("code"), "4/0Good");
       assert.equal(p.get("redirect_uri"), "http://localhost:8085");
@@ -151,6 +159,13 @@ test("login, scope fallback, usage, re-login after 401 and disconnect work end t
   // 첫 단계 권한(gemini만)으로는 권한이 모자란다고 답해요.
   google["robinfrontend-pa.googleapis.com/$rpc/assistant.mobile.robin.RobinService/GetUsageInfo"] = (_b, req) =>
     req.headers.get("Authorization") === "Bearer at1" ? rpcError(403, "Request had insufficient authentication scopes.") : new Response(usual(), { headers: { "Content-Type": "application/x-protobuf" } });
+
+  // Google이 클라이언트를 거절하면 이유와 고칠 곳을 알려줘요.
+  const realToken = google["www.googleapis.com/oauth2/v4/token"];
+  google["www.googleapis.com/oauth2/v4/token"] = () => Response.json({ error: "invalid_client", error_description: "The provided client secret is invalid." }, { status: 401 });
+  const refused = await post("/api/gemini/finish", { code: `http://localhost:8085/?state=${state}&code=4%2F0Good` });
+  assert.match((await refused.json()).error, /HTTP 401 invalid_client \(The provided client secret is invalid\.\) — Cloudflare의 GEMINI_CLIENT_SECRET/);
+  google["www.googleapis.com/oauth2/v4/token"] = realToken;
 
   const wrong = await post("/api/gemini/finish", { code: `http://localhost:8085/?state=other&code=4%2F0Good` });
   assert.equal(wrong.status, 500);
