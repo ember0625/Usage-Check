@@ -17,6 +17,7 @@ export function oauthClient(env) {
   const secret = secretValue(env?.GEMINI_CLIENT_SECRET);
   if (!id || !secret) throw new Error("Cloudflare에 GEMINI_CLIENT_ID·GEMINI_CLIENT_SECRET Secret이 없어요. docs/gemini-setup.md를 봐 주세요.");
   if (!id.endsWith(".apps.googleusercontent.com")) throw new Error("GEMINI_CLIENT_ID 값이 이상해요. '….apps.googleusercontent.com'으로 끝나는 값만 넣어 주세요.");
+  if (!secret.startsWith("GOCSPX-")) throw new Error("GEMINI_CLIENT_SECRET 값이 이상해요. 'GOCSPX-'로 시작하는 값만 넣어 주세요.");
   return { id, secret };
 }
 
