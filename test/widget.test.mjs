@@ -61,6 +61,7 @@ for (const [family, parameter, expected, sample = "standard"] of [
         setStrokeColor(color) { this.stroke = color; }
         setLineWidth() {}
         fillPath() { this.fills.push({ width: this.path.rect.width, color: this.color.value }); }
+        fillRect() {}
         fillEllipse(rect) { this.dots.push({ rect, color: this.color.value }); }
         strokePath() { this.strokes.push({ track: this.path.ellipse, color: this.stroke.value }); }
         getImage() { return this.strokes.length || this.dots.length ? { ring: { strokes: this.strokes, dots: this.dots } } : { bar: { width: this.size.width, fills: this.fills } }; }
@@ -113,21 +114,24 @@ for (const [family, parameter, expected, sample = "standard"] of [
       const rows = stacks.filter((st) => st.size?.width && st.texts.some((t) => ["Claude", "Codex", "Gemini", "Grok", "Antigravity"].includes(t)));
       assert.equal(rows.length, expected.length, "one row per provider");
       const latest = Math.max(...expected.map((name) => data[name.toLowerCase()].fetched_at));
-      assert.ok(texts.includes("최근 갱신 " + latest * 1000), "uses actual latest timestamp among displayed services, not render time or hidden services");
+      assert.ok(texts.includes(latest * 1000 + " 갱신"), "uses actual latest timestamp among displayed services, not render time or hidden services");
       assert.equal(texts.includes("마지막 수집값"), false);
-      assert.ok(texts.includes("1일 3시간"), "restores reset countdowns");
+      assert.ok(texts.includes(family === "large" ? "1일 3시간 후" : "1일 3시간"), "restores reset countdowns");
+      // 칸 이름은 맨 위에 한 번만 나와요. (갱신 시각 | 5시간 | 주간)
+      assert.deepEqual(texts.slice(1, 3), ["5시간", "주간"]);
+      assert.equal(texts.filter((t) => t === "5시간" || t === "주간").length, 2);
       assert.equal(texts.includes("/"), false);
       for (const name of expected) {
         const start = texts.indexOf(name);
         const end = texts.findIndex((t, i) => i > start && expected.includes(t));
         const row = texts.slice(start, end < 0 ? undefined : end);
-        if (name === "Grok") { assert.ok(!row.includes("5시간")); assert.ok(row.includes("7")); continue; }
+        if (name === "Grok") { assert.ok(row.indexOf("한도 없음") < row.indexOf("7")); assert.ok(row.includes("한도 없음")); continue; }
         if (name === "Antigravity") {
           assert.ok(row.includes("24") && row.includes("30"), "Gemini group only");
           assert.ok(!row.includes("42") && !row.includes("10"), "Claude·GPT group is not shown in the widget");
           continue;
         }
-        assert.ok(row.indexOf("5시간") < row.indexOf("주간"), "five-hour and weekly columns stay in the requested order");
+        assert.ok(row.indexOf(name === "Codex" ? "—" : "24") < row.indexOf("42"), "five-hour and weekly columns stay in the requested order");
         assert.ok(row.includes("42"));
         if (name === "Codex") {
           assert.ok(row.includes("—") && row.includes("제공 안 됨"), "missing five-hour data is not invented or replaced by weekly data");
@@ -138,7 +142,7 @@ for (const [family, parameter, expected, sample = "standard"] of [
 }
 
 
-test("large widget keeps elapsed shading, usage colors and reset times without forecasts", async () => {
+test("large widget marks elapsed time with a line and keeps usage colors and reset times without forecasts", async () => {
   const texts = [], bars = [];
   class Stack {
     addStack() { return new Stack(); }
@@ -162,7 +166,8 @@ test("large widget keeps elapsed shading, usage colors and reset times without f
     DrawContext: class {
       constructor() { this.fills = []; }
       addPath(path) { this.path = path; } setFillColor(color) { this.color = color; }
-      fillPath() { this.fills.push({ width: this.path.rect.width, color: this.color.value }); }
+      fillRect() {}
+      fillPath() { this.fills.push({ x: this.path.rect.x, width: this.path.rect.width, color: this.color.value }); }
       getImage() { return { bar: { width: this.size.width, fills: this.fills } }; }
     },
     Data: { fromBase64String: (s) => Buffer.from(s,"base64") }, Image: { fromData: () => ({}) },
@@ -173,11 +178,11 @@ test("large widget keeps elapsed shading, usage colors and reset times without f
   await runInNewContext("(async () => {" + widgetScript("https://example.test", "k") + "})()", context);
   assert.equal(bars.length, 2);
   const [five, week] = bars;
-  assert.deepEqual(five.fills.map((f) => f.color), ["#3A3A3C", "#48484A", "#FF453A"], "track, elapsed shade, then usage on top");
-  assert.ok(Math.abs(five.fills[1].width / five.width - 0.5) < 0.01);
-  assert.ok(Math.abs(week.fills[1].width / week.width - 0.77) < 0.01);
-  assert.deepEqual(week.fills.map((f) => f.color), ["#3A3A3C", "#48484A", "#FFD60A"]);
-  assert.ok(texts.some((text) => /^2시간 \d+분$/.test(text)), "the five-hour reset countdown remains visible");
+  assert.deepEqual(five.fills.map((f) => f.color), ["#3A3A3C", "#FF453A", "#FFFFFF"], "track, usage, then the elapsed-time line on top");
+  assert.ok(Math.abs((five.fills[2].x + 1) / five.width - 0.5) < 0.01);
+  assert.ok(Math.abs((week.fills[2].x + 1) / week.width - 0.77) < 0.01);
+  assert.deepEqual(week.fills.map((f) => f.color), ["#3A3A3C", "#FFD60A", "#FFFFFF"]);
+  assert.ok(texts.some((text) => /^2시간 \d+분 후$/.test(text)), "the five-hour reset countdown remains visible");
   assert.ok(!texts.some((text) => /소진|여유/.test(text)), "neither a forecast nor a pace verdict is shown");
 });
 
