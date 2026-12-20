@@ -4,10 +4,11 @@
 //
 // login  연결 방식
 //   "paste"  새 탭의 로그인 페이지에 나온 코드(또는 주소)를 붙여넣어요 (claude.js, gemini.js, antigravity.js)
-//   "device" 화면의 코드를 서비스 페이지에서 승인해요 (codex.js, grok.js)
-//   "secret" GitHub Secret에 쿠키를 넣어요. 토큰을 저장하지 않아요 (muse.js)
-// relay  GitHub Actions 중계로 조회해요. (Codex는 RELAY_SECRET이 있을 때만, Muse는 항상)
+//   "device" 화면의 코드를 서비스 페이지에서 승인해요 (codex.js, grok.js, muse-account.js)
+// relay  GitHub Actions 중계로 조회해요. (Codex는 RELAY_SECRET이 있을 때만)
 //        중계가 아닌 서비스는 Cloudflare가 직접 조회해요.
+// cookie 예전 방식: GitHub Secret에 쿠키를 넣고 GitHub Actions가 조회해요 (muse.js, scripts/muse-relay.mjs)
+//        계정을 연결하지 않았을 때만 이 값을 보여줘요. 연결하면 이 값의 추가 토큰만 더해요.
 // weeklyOnly  5시간 한도 없이 주간 한도만 있어요. 위젯에서 5시간 칸을 비워 둬요.
 // widgetGroup 한도 그룹이 여럿인 서비스에서 위젯에 보여줄 그룹이에요. (대시보드에는 모두 나와요)
 // color  로고를 못 불러올 때 대신 보여줄 점 색이에요.
@@ -19,8 +20,8 @@ export const SERVICES = [
   { id: "grok", title: "Grok", color: "#F2F3F5", login: "device", weeklyOnly: true },
   // Antigravity는 Gemini와 Claude·GPT 한도가 따로 있어요. 위젯에는 Gemini만 보여줘요.
   { id: "antigravity", title: "Antigravity", color: "#4285F4", login: "paste", widgetGroup: "Gemini" },
-  // Muse 앱(Meta의 개인 에이전트)은 주간 한도만 있어요. 쿠키는 GitHub Secret에 둬요 (muse.js)
-  { id: "muse", title: "Muse", color: "#0064E0", login: "secret", relay: true, weeklyOnly: true },
+  // Muse 앱(Meta의 개인 에이전트)은 주간 한도만 있어요. Meta 계정으로 연결해요 (muse-account.js)
+  { id: "muse", title: "Muse", color: "#0064E0", login: "device", cookie: "MUSE_COOKIE", weeklyOnly: true },
 ];
 
 export const SERVICE_IDS = SERVICES.map((s) => s.id);
@@ -34,11 +35,11 @@ export function idsWithLogin(kind) {
   return SERVICES.filter((s) => s.login === kind).map((s) => s.id);
 }
 
-/** 로그인 토큰을 저장소(Durable Object)에 두는 서비스 (Muse는 GitHub Secret이라 빠져요) */
-export const TOKEN_SERVICES = SERVICES.filter((s) => s.login !== "secret").map((s) => s.id);
+/** 로그인 토큰을 저장소(Durable Object)에 두는 서비스 */
+export const TOKEN_SERVICES = SERVICES.map((s) => s.id);
 
 /** 중계를 쓰는 서비스 */
 export const RELAY_SERVICES = SERVICES.filter((s) => s.relay).map((s) => s.id);
 
-/** GitHub Secret의 쿠키로 GitHub Actions가 조회하는 서비스 (Muse) */
-export const SECRET_SERVICES = idsWithLogin("secret");
+/** GitHub Secret의 쿠키로 GitHub Actions가 조회할 수도 있는 서비스 (Muse) */
+export const SECRET_SERVICES = SERVICES.filter((s) => s.cookie).map((s) => s.id);
