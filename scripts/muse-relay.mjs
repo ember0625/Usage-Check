@@ -160,6 +160,15 @@ export async function runRelay(env = process.env, { fetchImpl = fetch, log = con
       return finish(0);
     } catch (err) {
       if (err?.reason) log(`Muse 로그인 확인 실패 (원인: ${err.reason})`);
+      // 임시 진단: 설정 화면이 어디로 보내는지와 새로 주는 쿠키 이름만 (값은 남기지 않아요)
+      try {
+        const r = await get(fetchImpl, "/settings", parseMuseCookies(cookie));
+        const loc = r.headers.get("location") || "";
+        let where = "";
+        try { if (loc) { const u = new URL(loc, ORIGIN); where = u.host + u.pathname; } } catch {}
+        const names = (r.headers.getSetCookie?.() || []).map((c) => c.split("=")[0]).filter((n) => /^[\w.-]{1,60}$/.test(n));
+        log(`진단: /settings HTTP ${r.status}${where ? " → " + where : ""} · 새 쿠키: ${names.join(", ") || "없음"}`);
+      } catch (e) { log("진단 실패"); }
       error(ERROR_MESSAGES[err instanceof MuseError ? err.code : "unavailable"]);
       return finish(1);
     }
