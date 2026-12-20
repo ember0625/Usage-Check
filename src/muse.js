@@ -88,7 +88,7 @@ export function parseMuseCookies(raw, now = Date.now() / 1000) {
       const at = part.indexOf("=");
       if (at < 1 || !validName(part.slice(0, at)) || !validValue(part.slice(at + 1))) return fail();
     }
-    return withDisplayCookies(parts).join("; ");
+    return parts.join("; ");
   }
   let items;
   try { items = JSON.parse(text); } catch { return fail(); }
@@ -107,13 +107,5 @@ export function parseMuseCookies(raw, now = Date.now() / 1000) {
     selected.push(cookie.name + "=" + cookie.value);
   }
   if (!selected.length) return fail();
-  return withDisplayCookies(selected).join("; ");
-}
-
-// dpr(화면 배율)·wd(창 크기)는 브라우저가 스스로 다시 만드는 화면 정보 쿠키예요. 내보낸 뒤 7일이면 만료되는데,
-// 이 둘이 없으면 Muse가 로그인 요청을 401로 거절해요. 그래서 없으면 아이폰 Safari와 같은 값으로 채워요.
-const DISPLAY_COOKIES = [["dpr", "3"], ["wd", "390x844"]];
-function withDisplayCookies(list) {
-  const names = new Set(list.map((c) => c.slice(0, c.indexOf("="))));
-  return [...list, ...DISPLAY_COOKIES.filter(([name]) => !names.has(name)).map(([name, value]) => name + "=" + value)];
+  return selected.join("; ");
 }
