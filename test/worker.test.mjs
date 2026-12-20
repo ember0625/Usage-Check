@@ -158,3 +158,15 @@ test("relay results and dashboard polling do not write to KV", async () => {
   const after = (await kv.list()).keys.map((k) => k.name).sort();
   assert.deepEqual(after.filter((k) => !before.includes(k)), []);
 });
+
+test("leftover Muse Meta-account login data is removed", async () => {
+  // 예전 버전이 남긴 값이에요. 새 인스턴스에서 처음 조회할 때 지워져요.
+  const ns = await mf.getDurableObjectNamespace("TOKENS");
+  const fresh = ns.get(ns.idFromName("retired-check"));
+  await fresh.write("muse", { access_token: "old" });
+  await fresh.setState("cookie:muse", { ok: true });
+  assert.ok(await fresh.read("muse"));
+  await fresh.overview([]);
+  assert.equal(await fresh.read("muse"), null);
+  assert.equal((await fresh.getState(["cookie:muse"]))["cookie:muse"], null);
+});

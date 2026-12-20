@@ -19,6 +19,7 @@ import { TOKEN_SERVICES } from "./services.js";
 // 토큰을 저장하는 서비스(services.js의 TOKEN_SERVICES)마다 토큰 갱신 방법이 있어야 해요. (테스트가 확인해요)
 export const REFRESHERS = { claude: refreshClaude, codex: refreshCodex, gemini: refreshGemini, grok: refreshGrok, antigravity: refreshAntigravity };
 const LEGACY_KV_KEYS = { claude: "claude:tokens", codex: "codex:tokens" };
+const RETIRED_KEYS = ["muse", "muse:device", "state:cookie:muse"];
 // 만료 10분 전부터 미리 갱신해요.
 const REFRESH_MARGIN = 600;
 const MAX_LOG = 30;
@@ -201,6 +202,11 @@ export class TokenStore extends DurableObject {
 
   /** 연결 여부(토큰이 있는지)와 저장된 값을 한 번에 돌려줘요. 대시보드·위젯이 여러 번 묻지 않게 해요. */
   async overview(keys) {
+    // 잠깐 있었던 Muse Meta 계정 연결의 로그인 토큰·대기 코드·쿠키 중계 값을 지워요. (인스턴스마다 한 번)
+    if (!this.retiredCleared) {
+      await this.ctx.storage.delete(RETIRED_KEYS);
+      this.retiredCleared = true;
+    }
     const connected = {};
     for (const name of TOKEN_SERVICES) connected[name] = !!(await this.read(name));
     return { connected, state: await this.getState(keys) };
