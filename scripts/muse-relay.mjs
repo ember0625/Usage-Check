@@ -28,6 +28,18 @@ function writeCache(c) {
   try { mkdirSync(CACHE_DIR, { recursive: true }); writeFileSync(CACHE_FILE, JSON.stringify(c)); return true; } catch { return false; }
 }
 
+// 로그인 만료로 판단한 이유(단계·HTTP 상태). 쿠키·계정 정보는 넣지 않아요.
+function authError(reason) {
+  return Object.assign(new MuseError("auth"), { reason });
+}
+
+// 실패 응답에서 원인 코드처럼 생긴 짧은 값만 꺼내요. (메시지 본문은 계정 정보가 있을 수 있어서 남기지 않아요)
+function failureHint(result) {
+  const keys = Object.keys(result || {}).filter((k) => /^[A-Za-z_]{1,30}$/.test(k)).slice(0, 8).join(",");
+  const code = [result?.error, result?.code, result?.errorCode, result?.reason].find((v) => typeof v === "string" && /^[A-Za-z0-9_.-]{2,60}$/.test(v));
+  return `keys=${keys}` + (code ? ` code=${code}` : "");
+}
+
 async function get(fetchImpl, path, cookie, accept = "text/html") {
   try {
     return await fetchImpl(ORIGIN + path, { headers: { ...(cookie ? { Cookie: cookie } : {}), Accept: accept, "User-Agent": UA }, redirect: "manual", signal: AbortSignal.timeout(20000) });
@@ -44,7 +56,7 @@ async function deploymentIdOf(fetchImpl) {
 // 설정 화면의 공개 스크립트를 따라가며 액션 ID를 찾아요. (동시에 여러 개씩 받아요)
 async function discoverActionId(fetchImpl, cookie) {
   const res = await get(fetchImpl, "/settings", cookie);
-  if ([301, 302, 303, 307, 308, 401, 403].includes(res.status)) throw new MuseError("auth");
+  if ([301, 302, 303, 307, 308, 401, 403].includes(res.status)) throw authError(`settings_${res.status}`);
   if (res.status === 429) throw new MuseError("rate_limit");
   if (res.status >= 500) throw new MuseError("unavailable");
   if (res.status !== 200) throw new MuseError("schema");
@@ -85,7 +97,7 @@ async function callAction(fetchImpl, cookie, actionId, deploymentId) {
   } catch { throw new MuseError("unavailable"); }
   // 배포가 바뀌어 액션 ID가 사라졌으면 다시 찾아요.
   if (res.headers.get("x-nextjs-action-not-found") === "1" || res.status === 404) return { stale: true };
-  if ([301, 302, 303, 307, 308, 401].includes(res.status)) throw new MuseError("auth");
+  if ([301, 302, 303, 307, 308, 401].includes(res.status)) throw authError(`action_${res.status}`);
   if (res.status === 429) throw new MuseError("rate_limit");
   if (res.status >= 500) throw new MuseError("unavailable");
   // 403은 요청 헤더 검사에서 막힌 경우예요(로그아웃은 401). Meta가 검사를 바꾼 것으로 봐요.
@@ -94,7 +106,7 @@ async function callAction(fetchImpl, cookie, actionId, deploymentId) {
   try { text = await res.text(); } catch { throw new MuseError("unavailable"); }
   const result = parseActionResponse(text);
   // 로그아웃된 쿠키는 success:false로 와요.
-  if (result.success !== true) throw new MuseError("auth");
+  if (result.success !== true) throw authError(`action_unsuccessful ${failureHint(result)}`);
   return { data: normalize(result) };
 }
 
@@ -132,6 +144,7 @@ export async function runRelay(env = process.env, { fetchImpl = fetch, log = con
       log(`주간: ${Number(data.windows[0].used_percent.toFixed(2))}% 사용` + (data.plan ? ` · 플랜 ${data.plan}` : "") + (data.topup_tokens ? ` · 추가 토큰 ${data.topup_tokens}` : ""));
       return finish(0);
     } catch (err) {
+      if (err?.reason) log(`Muse 로그인 확인 실패 (원인: ${err.reason})`);
       error(ERROR_MESSAGES[err instanceof MuseError ? err.code : "unavailable"]);
       return finish(1);
     }
@@ -155,7 +168,10 @@ export async function runRelay(env = process.env, { fetchImpl = fetch, log = con
     payload = { ok: false, code: "not_configured" };
   } else {
     try { payload = { ok: true, data: await fetchUsage(cookie, { fetchImpl, onCache }) }; }
-    catch (err) { payload = { ok: false, code: err instanceof MuseError ? err.code : "unavailable" }; }
+    catch (err) {
+      if (err?.reason) log(`Muse 로그인 확인 실패 (원인: ${err.reason})`);
+      payload = { ok: false, code: err instanceof MuseError ? err.code : "unavailable" };
+    }
   }
   let result;
   try {
