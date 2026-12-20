@@ -16,7 +16,7 @@ const STYLE = `
   --ok: #30D158; --warn: #FFD60A; --bad: #FF453A; --red-text: #ff6b61;
   --accent: #0a84ff; --accent-fill: #0974df; --accent-text: #4da5ff;
   --glass: rgba(58,58,62,.6); --glass-edge: rgba(255,255,255,.16); --glass-shadow: 0 2px 14px rgba(0,0,0,.4);
-  --font: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Segoe UI", Roboto, sans-serif;
+  --font: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --ease: cubic-bezier(.32,.72,0,1);
 }
@@ -860,7 +860,6 @@ function shell(body, script = "") {
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="data:image/svg+xml,${encodeURIComponent(ICON_SVG)}">
 <link rel="apple-touch-icon" href="data:image/svg+xml,${encodeURIComponent(ICON_SVG)}">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <style>${STYLE}</style>
 </head>
 <body><main${script === SCRIPT ? "" : ' class="plain-page"'}>${body}</main>${script ? `<script>${script}</script>` : ""}</body>

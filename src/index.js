@@ -589,13 +589,12 @@ function json(data, status = 200, headers = {}) {
   });
 }
 
-// 페이지 안의 스크립트·스타일, data: 아이콘·로고, jsDelivr의 Pretendard 글꼴만 허용해요.
+// 페이지 안의 스크립트·스타일과 data: 아이콘·로고만 허용해요. 글꼴은 기기 기본 글꼴이라 받아올 게 없어요.
 // 외부 스크립트를 불러오거나 다른 곳으로 데이터를 보내는 건 막혀요.
 const CSP = [
   "default-src 'self'",
   "script-src 'unsafe-inline'",
-  "style-src 'unsafe-inline' https://cdn.jsdelivr.net",
-  "font-src https://cdn.jsdelivr.net",
+  "style-src 'unsafe-inline'",
   "img-src 'self' data:",
   "connect-src 'self'",
   "frame-ancestors 'none'",
