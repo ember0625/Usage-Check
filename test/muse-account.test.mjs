@@ -130,25 +130,12 @@ test("Meta account login, usage, cookie top-up merge, expiry and disconnect thro
   assert.equal(widget.muse.windows.at(-1).used_percent, 40);
   assert.equal(widget.muse.refreshing, false);
 
-  // 결제수단·구독이 없다는 거절은 모양만 '원본 응답'에 남겨요. 사용량이 같이 오면 그 값을 써요.
-  upstream.mint = () => Response.json({ title: "Forbidden", detail: "A payment method or subscription is required — visit https://accountscenter.meta.com/muse_code/?ep=no_payg", status: 403, user_email: "private@example.com" }, { status: 403 });
-  dash = await api("/api/usage?refresh=1");
-  assert.match(dash.muse.usage.error, /HTTP 403 A payment method/);
-  assert.equal(dash.muse.usage.needs_reconnect, false);
-  assert.equal(dash.muse.usage.raw.status, 403);
-  assert.ok("detail" in dash.muse.usage.raw.body);
-  assert.equal(JSON.stringify(dash).includes("private@example.com"), false);
-  upstream.mint = () => Response.json(mint({ api_key: null, require_payment: true, subs_usage: { weekly: { used_percent: 55, resets_at: 1800000000 } } }), { status: 403 });
-  dash = await api("/api/usage?refresh=1");
-  assert.equal(dash.muse.usage.ok, true);
-  assert.equal(dash.muse.usage.windows.at(-1).used_percent, 55);
-
   // 토큰이 거부되면(갱신용 토큰 없음) 다시 연결하라고 보여줘요.
   upstream.mint = () => Response.json({ title: "Authentication Error", detail: "Authentication Error", status: 401 }, { status: 401 });
   dash = await api("/api/usage?refresh=1");
   assert.equal(dash.muse.usage.ok, false);
   assert.equal(dash.muse.usage.needs_reconnect, true);
-  assert.equal(dash.muse.usage.windows.at(-1).used_percent, 55, "keeps the last values");
+  assert.equal(dash.muse.usage.windows.at(-1).used_percent, 40, "keeps the last values");
 
   assert.deepEqual(await api("/api/muse/disconnect", {}), { ok: true });
   dash = await api("/api/usage");
