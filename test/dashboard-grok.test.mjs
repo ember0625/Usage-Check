@@ -25,7 +25,8 @@ test('main dashboard shows Grok weekly usage, errors and connects inside the car
   const descend=n=>[n,...(n.children||[]).flatMap(c=>typeof c==='object'?descend(c):[])];
   let card=render(data.grok);assert.ok(card,'Grok is on the main dashboard');
   let nodes=descend(card),text=nodes.flatMap(n=>n.children.filter(c=>typeof c==='string'));
-  assert.ok(text.includes('주간'));assert.ok(text.includes('7'));assert.ok(!text.includes('5시간'));
+  assert.ok(text.includes('주간'));assert.ok(text.includes('7'));// 5시간 한도가 없는 서비스라 막대는 주간 하나뿐이고, 5시간 칸에는 '한도 없음'만 나와요.
+  assert.equal(nodes.filter(n=>n.attrs?.role==='meter').length,1);assert.ok(text.includes('한도 없음'));
   assert.match(nodes.find(n=>n.tagName==='img').attrs.src,/^data:image\/png;base64,/);
   // 연결·다시 연결은 다른 화면으로 가는 링크가 아니라 카드 안에서 시작하는 버튼이에요.
   card=render({connected:false,usage:null});nodes=descend(card);text=nodes.flatMap(n=>n.children.filter(c=>typeof c==='string'));

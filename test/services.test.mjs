@@ -61,8 +61,8 @@ test("the Worker and the token store know every service", async () => {
   }
 });
 
-test("the dashboard subtitle lists every service", () => {
-  const html = renderPage({ authed: true });
+test("the login page subtitle lists every service", () => {
+  const html = renderPage({ authed: false });
   assert.ok(html.includes(SERVICES.map((s) => s.title).join("·")));
 });
 
