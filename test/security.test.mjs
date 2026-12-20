@@ -115,7 +115,7 @@ test("HTML pages send a Content-Security-Policy", async () => {
     const res = await mf.dispatchFetch("https://worker.test/", { headers });
     const csp = res.headers.get("Content-Security-Policy");
     assert.ok(csp);
-    for (const part of ["default-src 'self'", "connect-src 'self'", "frame-ancestors 'none'", "font-src https://cdn.jsdelivr.net", "img-src 'self' data:"]) assert.ok(csp.includes(part), part);
+    for (const part of ["default-src 'self'", "connect-src 'self'", "frame-ancestors 'none'", "style-src 'unsafe-inline';", "img-src 'self' data:"]) assert.ok(csp.includes(part), part);
     assert.equal(res.headers.get("X-Frame-Options"), "DENY");
   }
 });
