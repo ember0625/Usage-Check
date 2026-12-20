@@ -10,18 +10,16 @@
 import { DurableObject } from "cloudflare:workers";
 import { refreshTokens as refreshClaude } from "./claude.js";
 import { refreshTokens as refreshCodex } from "./codex.js";
-import * as grokDevice from "./grok-protocol.js";
-import * as museDevice from "./muse-account-protocol.js";
+import { refreshTokens as refreshGrok, startDevice, pollDevice, publicDevice } from "./grok-protocol.js";
 import { refreshTokens as refreshAntigravity } from "./antigravity-protocol.js";
 import { refreshTokens as refreshGemini } from "./gemini-protocol.js";
 import { AuthExpiredError } from "./util.js";
 import { TOKEN_SERVICES } from "./services.js";
 
 // 토큰을 저장하는 서비스(services.js의 TOKEN_SERVICES)마다 토큰 갱신 방법이 있어야 해요. (테스트가 확인해요)
-export const REFRESHERS = { claude: refreshClaude, codex: refreshCodex, gemini: refreshGemini, grok: grokDevice.refreshTokens, antigravity: refreshAntigravity, muse: museDevice.refreshTokens };
-// 승인 대기 중인 기기 코드를 저장소가 기억하는 서비스 (Grok·Muse)
-const DEVICE_FLOWS = { grok: { title: "Grok", ...grokDevice }, muse: { title: "Meta", ...museDevice } };
+export const REFRESHERS = { claude: refreshClaude, codex: refreshCodex, gemini: refreshGemini, grok: refreshGrok, antigravity: refreshAntigravity };
 const LEGACY_KV_KEYS = { claude: "claude:tokens", codex: "codex:tokens" };
+const RETIRED_KEYS = ["muse", "muse:device", "state:cookie:muse"];
 // 만료 10분 전부터 미리 갱신해요.
 const REFRESH_MARGIN = 600;
 const MAX_LOG = 30;
@@ -105,47 +103,45 @@ export class TokenStore extends DurableObject {
   }
 
   // Device login and token refresh share one queue, including overlapping phone tabs.
-  async deviceLogin(name, action) {
-    if (!DEVICE_FLOWS[name]) return { error: "잘못된 요청" };
-    while (this.queue[name]) await this.queue[name];
-    const job = this.deviceLoginOnce(name, action).catch((err) => ({ error: err.message }));
-    this.queue[name] = job;
+  async grokLogin(action) {
+    while (this.queue.grok) await this.queue.grok;
+    const job = this.grokLoginOnce(action).catch((err) => ({ error: err.message }));
+    this.queue.grok = job;
     try { return await job; }
-    finally { if (this.queue[name] === job) delete this.queue[name]; }
+    finally { if (this.queue.grok === job) delete this.queue.grok; }
   }
 
-  async deviceLoginOnce(name, action) {
-    const flow = DEVICE_FLOWS[name];
-    const key = name + ":device";
+  async grokLoginOnce(action) {
+    const key = "grok:device";
     if (action === "disconnect") {
       await this.ctx.storage.delete(key);
-      await this.write(name, null);
-      await this.setState("usage:" + name, null);
+      await this.write("grok", null);
+      await this.setState("usage:grok", null);
       return { ok: true };
     }
     let pending = await this.ctx.storage.get(key);
     const now = Math.floor(Date.now() / 1000);
     if (action === "start") {
       if (!pending || pending.expires_at <= now) {
-        pending = await flow.startDevice();
+        pending = await startDevice();
         await this.ctx.storage.put(key, pending);
       }
-      return flow.publicDevice(pending);
+      return publicDevice(pending);
     }
     if (action !== "poll") return { error: "잘못된 요청" };
-    if (!pending) return (await this.read(name)) ? { ok: true } : { error: flow.title + " 연결을 먼저 시작해 주세요.", terminal: true };
+    if (!pending) return (await this.read("grok")) ? { ok: true } : { error: "Grok 연결을 먼저 시작해 주세요.", terminal: true };
     if (pending.next_poll <= now) await this.ctx.storage.put(key, { ...pending, next_poll: now + pending.interval });
-    const result = await flow.pollDevice(pending);
+    const result = await pollDevice(pending);
     if (result.tokens) {
-      await this.write(name, result.tokens);
-      await this.setState("usage:" + name, null);
+      await this.write("grok", result.tokens);
+      await this.setState("usage:grok", null);
       await this.ctx.storage.delete(key);
       return { ok: true };
     }
     if (result.terminal) await this.ctx.storage.delete(key);
     if (result.pending) {
       await this.ctx.storage.put(key, result.pending);
-      return flow.publicDevice(result.pending);
+      return publicDevice(result.pending);
     }
     return result;
   }
@@ -206,6 +202,11 @@ export class TokenStore extends DurableObject {
 
   /** 연결 여부(토큰이 있는지)와 저장된 값을 한 번에 돌려줘요. 대시보드·위젯이 여러 번 묻지 않게 해요. */
   async overview(keys) {
+    // 잠깐 있었던 Muse Meta 계정 연결의 로그인 토큰·대기 코드·쿠키 중계 값을 지워요. (인스턴스마다 한 번)
+    if (!this.retiredCleared) {
+      await this.ctx.storage.delete(RETIRED_KEYS);
+      this.retiredCleared = true;
+    }
     const connected = {};
     for (const name of TOKEN_SERVICES) connected[name] = !!(await this.read(name));
     return { connected, state: await this.getState(keys) };
@@ -224,7 +225,7 @@ export function tokenStore(env) {
     getOne: async (key) => (await stub.getState([key]))[key],
     overview: (keys) => stub.overview(keys),
     setState: (key, value) => stub.setState(key, value),
-    deviceLogin: (name, action) => stub.deviceLogin(name, action),
+    grokLogin: (action) => stub.grokLogin(action),
     loginAttempt: (ip) => stub.loginAttempt(ip),
     loginSucceeded: (ip) => stub.loginSucceeded(ip),
     async fresh(name, opts) {

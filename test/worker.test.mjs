@@ -32,7 +32,7 @@ const dashboard = (suffix = "") => mf.dispatchFetch("https://worker.test/api/usa
 
 test("relay auth, validated storage, errors, widget and cookie removal work through the real Worker", async () => {
   assert.equal((await send({ ok: true, data: usage }, "wrong")).status, 401);
-  assert.equal(await state("cookie:muse"), null);
+  assert.equal(await state("usage:muse"), null);
   assert.equal((await send({ ok: true, data: { windows: [{ ...usage.windows[0], used_percent: "24" }] } })).status, 400);
   assert.equal((await send({ ok: true, data: { ...usage, cookie: "must-not-store" } })).status, 200);
   let result = await (await dashboard()).json();
@@ -86,9 +86,9 @@ test("generated dashboard and Scriptable scripts parse", () => {
 
 test("stale dashboard and widget share refresh requests and newly relayed results", async () => {
   await send({ ok: true, data: usage });
-  const old = await state("cookie:muse");
+  const old = await state("usage:muse");
   old.fetched_at = Math.floor(Date.now() / 1000) - 3600;
-  await store.setState("cookie:muse", old);
+  await store.setState("usage:muse", old);
   await store.setState("dispatch:codex", null);
   const count = outbound.length;
   const page = await (await dashboard()).json();
@@ -157,4 +157,16 @@ test("relay results and dashboard polling do not write to KV", async () => {
   await (await mf.dispatchFetch("https://worker.test/api/widget?key=test-widget&refresh=1")).json();
   const after = (await kv.list()).keys.map((k) => k.name).sort();
   assert.deepEqual(after.filter((k) => !before.includes(k)), []);
+});
+
+test("leftover Muse Meta-account login data is removed", async () => {
+  // 예전 버전이 남긴 값이에요. 새 인스턴스에서 처음 조회할 때 지워져요.
+  const ns = await mf.getDurableObjectNamespace("TOKENS");
+  const fresh = ns.get(ns.idFromName("retired-check"));
+  await fresh.write("muse", { access_token: "old" });
+  await fresh.setState("cookie:muse", { ok: true });
+  assert.ok(await fresh.read("muse"));
+  await fresh.overview([]);
+  assert.equal(await fresh.read("muse"), null);
+  assert.equal((await fresh.getState(["cookie:muse"]))["cookie:muse"], null);
 });
