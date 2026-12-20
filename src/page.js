@@ -4,195 +4,147 @@ import { SERVICES as SERVICE_LIST } from "./services.js";
 export const ICON_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#111113"/><rect x="14" y="34" width="9" height="18" rx="3" fill="#D97757"/><rect x="28" y="22" width="9" height="30" rx="3" fill="#2DC8A8"/><rect x="42" y="12" width="9" height="40" rx="3" fill="#8B8E96"/></svg>';
 
-// 다크 대시보드 테마: 한 가지 회색 계열과 파란 강조색 하나, 테두리 대신 더 밝은 면으로 깊이를 줘요.
-// 캔버스 #111113 → 카드 #1a1a1d → 올라온 면 #26262a → 안쪽 우물 #0c0c0e.
-// 사용량 색은 iOS 배터리 위젯과 같은 시스템 색(다크 모드)이에요: 초록·노랑·빨강.
-// 막대 바탕은 systemGray4(#3A3A3C), 지나간 기간 음영은 systemGray3(#48484A)예요. (위젯 색은 src/widget.js의 C와 같아요.)
+// Apple HIG를 따른 다크 화면이에요. 내용은 불투명한 묶음 목록(#000 → #1c1c1e), 떠 있는 버튼만 유리 느낌을 줘요.
+// 크기는 rem이라 글자를 키우면 '5시간 | 주간' 두 칸이 알아서 위아래로 바뀌어요.
+// 사용량 색은 iOS 배터리 위젯과 같은 시스템 색(다크 모드)이에요: 초록·노랑·빨강. (위젯 색은 src/widget.js의 C와 같아요.)
 const STYLE = `
 :root {
   color-scheme: dark;
-  --canvas: #111113; --surface: #1a1a1d; --raised: #26262a; --well: #0c0c0e;
-  --ink-1: rgba(255,255,255,.05); --ink-2: rgba(255,255,255,.07); --ink-3: rgba(255,255,255,.1); --ink-4: rgba(255,255,255,.13);
-  --line: rgba(255,255,255,.08); --line-faint: rgba(255,255,255,.05);
-  --text-strong: #ececee; --text-body: #c4c4c8; --text: #9d9da1; --text-faint: #808086;
-  --accent: #3b82f6; --accent-hover: #2f74e6; --accent-soft: rgba(59,130,246,.18); --accent-text: #7fb0fa;
-  --track: #3A3A3C; --shade: #48484A; --ok: #30D158; --warn: #FFD60A; --bad: #FF453A;
-  --danger: #E8857A; --danger-text: #F09A8F;
+  --bg: #000000; --cell: #1c1c1e; --sheet-bg: #1c1c1e; --sheet-cell: #2c2c2e;
+  --label: #ffffff; --label-2: rgba(235,235,245,.62); --chev-c: rgba(235,235,245,.36); --separator: rgba(120,120,128,.36);
+  --fill: rgba(120,120,128,.24); --track: rgba(120,120,128,.36); --tick: #ffffff;
+  --ok: #30D158; --warn: #FFD60A; --bad: #FF453A; --red-text: #ff6b61;
+  --accent: #0a84ff; --accent-fill: #0974df; --accent-text: #4da5ff;
+  --glass: rgba(58,58,62,.6); --glass-edge: rgba(255,255,255,.16); --glass-shadow: 0 2px 14px rgba(0,0,0,.4);
   --font: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --ease: cubic-bezier(.32,.72,0,1);
 }
+@media (prefers-contrast: more) { :root { --label-2: var(--label); --separator: var(--label-2); } }
 * { box-sizing: border-box; }
-html, body { margin: 0; background: var(--canvas); }
-body { -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; word-break: keep-all; overflow-wrap: anywhere; }
-a { color: var(--accent-text); text-underline-offset: 3px; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+html { -webkit-text-size-adjust: 100%; font-size: 100%; }
+html, body { margin: 0; background: var(--bg); }
+body { font-family: var(--font); color: var(--label); font-size: 1.0625rem; line-height: 1.3; -webkit-font-smoothing: antialiased; word-break: keep-all; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: inherit; cursor: pointer; }
+a { color: var(--accent-text); text-decoration: none; }
+h1, h2, p { margin: 0; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+[hidden] { display: none !important; }
 @keyframes spin { to { transform: rotate(360deg); } }
-@keyframes fadein { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
-main {
-  min-height: 100vh; max-width: 56rem; margin: 0 auto;
-  padding: max(32px, calc(env(safe-area-inset-top) + 16px)) 16px max(48px, calc(env(safe-area-inset-bottom) + 24px));
-  font-family: var(--font); color: var(--text-body); font-variant-numeric: tabular-nums;
-}
-button { font-family: inherit; cursor: pointer; }
-button:disabled { cursor: default; }
+@keyframes up { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+main { max-width: 56rem; margin: 0 auto; min-height: 100vh; padding: 0 1rem calc(env(safe-area-inset-bottom) + 2.5rem); }
 
-/* 헤더: 글자 워드마크와 회색 면 버튼 */
-.top { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
-.top-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-h1 { margin: 0; font-size: 24px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.25; color: var(--text-strong); }
-.subtitle { margin: 0; font-size: 12px; font-weight: 500; color: var(--text-faint); }
-.refresh {
-  flex: none; display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 12px;
-  background: var(--ink-2); border: 0; border-radius: 8px; color: var(--text);
-  font-size: 13px; font-weight: 550; line-height: 1; transition: background .15s;
-}
-.refresh:hover { background: var(--ink-3); color: var(--text-strong); }
-.refresh:active { background: var(--ink-4); }
-.spinner {
-  width: 12px; height: 12px; border-radius: 50%; display: inline-block;
-  border: 1.5px solid rgba(255,255,255,.2); border-top-color: var(--text-body); animation: spin .7s linear infinite;
-}
+/* 기능 층: 떠 있는 버튼만 유리. 내용이 닿는 곳은 색 띠 대신 흐려지게 */
+.top { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; justify-content: flex-end; min-height: 60px; padding: calc(env(safe-area-inset-top) + 8px) 0 8px; pointer-events: none; }
+.top::before { content: ""; position: absolute; inset: 0 -1rem -14px; z-index: -1; background: linear-gradient(var(--bg) 62%, transparent); opacity: 0; transition: opacity .2s; }
+.top-title { position: absolute; left: 50%; transform: translateX(-50%); font-weight: 600; opacity: 0; transition: opacity .2s; }
+.scrolled .top::before, .scrolled .top-title { opacity: 1; }
+.glass { pointer-events: auto; width: 44px; height: 44px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--glass); -webkit-backdrop-filter: blur(24px) saturate(1.5); backdrop-filter: blur(24px) saturate(1.5); box-shadow: inset 0 0 0 .5px var(--glass-edge), var(--glass-shadow); transition: transform .15s; }
+.glass:active { transform: scale(.94); }
+/* 아이콘은 SVG 마스크라 글자색을 따라가요 */
+.i { display: block; flex: none; background: currentColor; -webkit-mask: var(--i) center / contain no-repeat; mask: var(--i) center / contain no-repeat; }
+.i-refresh { width: 21px; height: 21px; --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M19.5 12a7.5 7.5 0 1 1-2.3-5.4'/%3E%3Cpath d='M19.9 3.2v4.4h-4.4'/%3E%3C/svg%3E"); }
+.i-close { width: 21px; height: 21px; --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M6.5 6.5l11 11M17.5 6.5l-11 11'/%3E%3C/svg%3E"); }
+.i-up, .i-down { width: 14px; height: 14px; --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 5l4 4 4-4'/%3E%3C/svg%3E"); }
+.i-up { transform: rotate(180deg); }
+.chev { width: 8px; height: 13px; color: var(--chev-c); --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 13' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 1.5l5 5-5 5'/%3E%3C/svg%3E"); }
+.busy .i { animation: spin .9s linear infinite; }
+.hero { padding: 0 .25rem 1rem; }
+h1 { font-size: 2.125rem; line-height: 1.2; font-weight: 700; letter-spacing: -.02em; }
+.subtitle { font-size: .9375rem; color: var(--label-2); margin-top: .125rem; }
 
-/* 카드: 채움만, 테두리·그라데이션 없음 */
-.cards { display: flex; flex-direction: column; gap: 8px; }
-.card { background: var(--surface); border-radius: 12px; padding: 16px; }
-.card-head { display: flex; align-items: center; gap: 8px; }
-.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
-.logo { width: 22px; height: 22px; border-radius: 6px; flex: none; display: block; }
-h2 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; color: var(--text-strong); flex: 1; }
-.badge {
-  display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 999px;
-  background: var(--ink-2); color: var(--text); font-size: 12px; font-weight: 550; line-height: 1; white-space: nowrap;
-}
+/* 내용 층: 불투명한 묶음 목록 */
+.cards { display: grid; gap: .75rem; }
+.card { background: var(--cell); border-radius: 22px; overflow: hidden; }
+.card-head { display: flex; align-items: center; gap: .625rem; width: 100%; min-height: 48px; padding: .625rem 1rem .25rem; }
+.card-head:active { background: var(--fill); }
+.logo { width: 24px; height: 24px; flex: none; display: block; }
+.dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+h2 { font-size: 1.0625rem; line-height: 1.3; font-weight: 600; flex: 1 0 auto; }
+.plan { flex: 0 1 auto; min-width: 0; font-size: .9375rem; color: var(--label-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.windows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(8.5rem, 100%), 1fr)); gap: 1rem 1.25rem; padding: .25rem 1rem 1rem; }
+.win { display: flex; flex-direction: column; min-width: 0; }
+.win-label { font-size: .8125rem; color: var(--label-2); }
+.pct { font-size: 1.75rem; line-height: 1.2; font-weight: 700; letter-spacing: -.02em; }
+.pct small { font-size: 1.0625rem; font-weight: 600; margin-left: 1px; }
+.bar { position: relative; height: 8px; border-radius: 4px; background: var(--track); margin: .375rem 0 .4375rem; }
+.fill { height: 100%; border-radius: 4px; transition: width .4s var(--ease); }
+.now { position: absolute; top: -3px; bottom: -3px; width: 3px; margin-left: -1.5px; border-radius: 2px; background: var(--tick); box-shadow: 0 0 0 2px var(--cell); }
+.win-left { font-size: .8125rem; color: var(--label-2); }
+.win.none p { font-size: 1.0625rem; line-height: 2.1rem; color: var(--label-2); }
+.foot-note, .head-note { font-size: .8125rem; line-height: 1.4; color: var(--label-2); padding: 0 1rem; }
+.foot-note { margin: .625rem 0 1.75rem; }
+.head-note { margin: 1.25rem 0 .4375rem; }
+.card > .err, .card > .note, .card > .empty { display: block; padding: 0 1rem 1rem; }
+.card > .text-link { display: block; padding: 0 1rem 1rem; font-size: .9375rem; }
+.card > .err:first-child, .card > .empty:first-child { padding-top: 1rem; }
+.err { font-size: .9375rem; line-height: 1.4; color: var(--red-text); }
+.note, .empty { font-size: .9375rem; line-height: 1.4; color: var(--label-2); }
+.status-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: 0 1rem .75rem; }
+.status-text { color: var(--label-2); font-size: .9375rem; }
 
-.windows { display: flex; flex-direction: column; gap: 20px; margin-top: 16px; }
-.win { display: flex; flex-direction: column; gap: 8px; }
-.win-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.win-label { font-size: 13px; font-weight: 550; color: var(--text); }
-.pct { display: flex; align-items: baseline; gap: 1px; transition: color .3s; }
-.pct-num { font-size: 28px; font-weight: 650; letter-spacing: -0.03em; line-height: 1; }
-.pct-sign { font-size: 15px; font-weight: 550; }
-.bar { position: relative; height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
-.shade { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: var(--shade); }
-.fill { position: relative; height: 100%; border-radius: 3px; transition: width .6s cubic-bezier(.2,.7,.2,1); }
-.period-elapsed { color: var(--text-faint); font-size: 12px; text-align: right; }
-.win-bottom { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; }
-.win-left { color: var(--text-body); }
-.win-at { color: var(--text-faint); }
+.group { background: var(--cell); border-radius: 22px; overflow: hidden; }
+.row { position: relative; display: flex; align-items: center; gap: .75rem; width: 100%; min-height: 52px; padding: .625rem 1rem; }
+.row + .row::before { content: ""; position: absolute; top: 0; left: 1rem; right: 1rem; height: .5px; background: var(--separator); }
+button.row:active { background: var(--fill); }
+.row-main { flex: 1; min-width: 0; }
+.row-main small { display: block; font-size: .8125rem; color: var(--label-2); margin-top: 1px; }
+.row-value { color: var(--label-2); text-align: right; }
+.row-value small { display: block; font-size: .8125rem; margin-top: 1px; }
+.row.danger { justify-content: center; color: var(--red-text); }
+.group + .group { margin-top: 1.25rem; }
 
-.foot { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line-faint); display: flex; flex-direction: column; gap: 8px; }
-.meta { font-size: 12px; color: var(--text-faint); }
-.foot-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
-.text-btn {
-  display: flex; align-items: center; gap: 7px; padding: 6px 0; background: none; border: 0;
-  color: var(--text); font-size: 13px; font-weight: 550;
-}
-.text-btn:hover { color: var(--text-strong); }
-/* 펼치기 셰브런 (SVG 마스크) */
-.tri {
-  display: inline-block; flex: none; width: 16px; height: 16px; background: currentColor;
-  -webkit-mask: var(--chev) center / 16px no-repeat; mask: var(--chev) center / 16px no-repeat;
-  --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4 6l4 4 4-4' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  transition: transform .15s ease;
-}
-.tri.open { transform: rotate(180deg); }
-.disc-btn {
-  min-height: 32px; padding: 0 12px; background: var(--ink-2); border: 0; border-radius: 8px;
-  color: var(--text); font-size: 13px; font-weight: 550;
-}
-.disc-btn:hover { color: var(--danger); background: rgba(232,133,122,.12); }
-.confirm { display: flex; align-items: center; gap: 6px; animation: fadein .18s ease-out; }
-.confirm-q { font-size: 13px; color: var(--text); margin-right: 4px; }
-.chip { height: 30px; padding: 0 11px; border: 0; border-radius: 8px; font-size: 13px; font-weight: 550; }
-.chip.cancel { background: var(--ink-2); color: var(--text-body); }
-.chip.cancel:hover { background: var(--ink-3); }
-.chip.danger { background: rgba(232,133,122,.16); color: var(--danger-text); font-weight: 600; }
-pre.raw {
-  margin: 0 0 6px; padding: 12px; background: var(--well); border-radius: 8px;
-  font: 11.5px/1.6 var(--mono); color: var(--text); overflow: auto; max-height: 220px;
-  animation: fadein .18s ease-out;
-}
-
-.status-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; padding-bottom: 6px; }
-.status-text { font-size: 14px; color: var(--text-faint); }
-.primary-sm {
-  height: 34px; padding: 0 14px; background: var(--accent); border: 0; border-radius: 8px; color: #fff;
-  font-size: 13px; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; flex: none;
-}
-.primary {
-  width: 100%; height: 46px; background: var(--accent); border: 0; border-radius: 8px; color: #fff;
-  font-size: 15px; font-weight: 600; text-decoration: none; display: flex; align-items: center; justify-content: center;
-}
-.primary:hover, .primary-sm:hover { background: var(--accent-hover); }
-.primary:disabled { opacity: .5; }
-.secondary {
-  width: 100%; height: 46px; background: var(--ink-2); border: 0; border-radius: 8px; color: var(--text-body);
-  font-size: 15px; font-weight: 550; text-decoration: none; display: flex; align-items: center; justify-content: center;
-}
-.secondary:hover { background: var(--ink-3); color: var(--text-strong); }
-
-.panel { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 12px; animation: fadein .18s ease-out; }
-.steps { margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.55; color: var(--text-body); }
-.steps li + li { margin-top: 4px; }
-/* 글자 입력칸만. 스위치(체크박스)는 빼요: 최소 높이가 걸리면 스위치가 세로로 늘어나요. */
-textarea, input:not([type="checkbox"]) {
-  width: 100%; min-height: 44px; font: inherit; font-size: 16px; padding: 12px 14px; border-radius: 8px;
-  border: 1px solid var(--line); background: var(--surface); color: var(--text-strong); outline: none;
-}
-textarea:focus, input:not([type="checkbox"]):focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-.code {
-  font: 600 28px/1.2 var(--mono); letter-spacing: .12em; text-align: center; color: var(--text-strong);
-  padding: 14px; background: var(--well); border-radius: 8px; user-select: all;
-}
-.note { font-size: 13px; color: var(--text-faint); }
-.err { font-size: 13px; color: var(--bad); word-break: break-word; }
-.empty { margin-top: 18px; font-size: 14px; color: var(--text-faint); }
-
-.toggle-list { display: flex; flex-direction: column; }
-.toggle-row { display: flex; align-items: center; gap: 10px; min-height: 52px; }
-.toggle-row + .toggle-row { border-top: 1px solid var(--line-faint); }
-.toggle-row .logo, .toggle-row .toggle-name { transition: opacity .25s ease; }
-.toggle-row.off .logo, .toggle-row.off .toggle-name { opacity: .4; }
-.slot { width: 18px; flex: none; text-align: center; font-size: 13px; font-weight: 600; color: var(--text-faint); }
-.toggle-name { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; color: var(--text-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.order-btn {
-  width: 34px; height: 34px; flex: none; border: 0; border-radius: 8px; padding: 0;
-  background: var(--ink-2); color: var(--text); font-size: 15px; line-height: 1;
-}
-.order-btn:hover { background: var(--ink-3); color: var(--text-strong); }
-.order-btn:active { background: var(--ink-4); }
-.order-btn:disabled { opacity: .25; }
-/* iOS 설정 앱 같은 켜기/끄기 스위치 (기본 체크박스는 아이폰에서 검은 네모로 보여요)
-   동그라미는 살짝 튕기듯 미끄러지고, 누르고 있는 동안은 옆으로 늘어나요. (아이폰 스위치와 같은 동작) */
-.switch {
-  -webkit-appearance: none; appearance: none; position: relative; flex: none; margin: 0 0 0 4px; padding: 0; border: 0;
-  width: 51px; height: 31px; min-height: 0; border-radius: 999px; background: var(--track); cursor: pointer;
-  transition: background-color .3s ease; -webkit-tap-highlight-color: transparent;
-}
-.switch::before {
-  content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 999px;
-  background: #fff; box-shadow: 0 3px 8px rgba(0,0,0,.15), 0 3px 1px rgba(0,0,0,.06);
-  transition: transform .35s cubic-bezier(.3,1.3,.5,1), width .2s ease;
-}
+/* 시트 */
+.backdrop { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.45); display: flex; align-items: flex-end; justify-content: center; }
+.backdrop.opening { animation: fade .25s; }
+.backdrop.opening .sheet { animation: up .35s var(--ease); }
+.sheet { --cell: var(--sheet-cell); width: 100%; max-width: 36rem; max-height: 92vh; overflow: auto; background: var(--sheet-bg); border-radius: 34px 34px 0 0; padding: 1rem 1rem calc(env(safe-area-inset-bottom) + 1.75rem); overscroll-behavior: contain; }
+.sheet-head { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; margin-bottom: 1rem; }
+.sheet-head h2 { text-align: center; }
+body.locked { overflow: hidden; }
+.off .logo, .off .toggle-name { opacity: .4; }
+.slot { width: 1rem; flex: none; text-align: center; color: var(--label-2); font-size: .9375rem; }
+.toggle-name { flex: 1; min-width: 0; }
+.order { display: flex; border-radius: 10px; background: var(--fill); }
+.order button { width: 36px; height: 44px; display: grid; place-items: center; }
+.order button:disabled { opacity: .3; }
+.switch { -webkit-appearance: none; appearance: none; position: relative; flex: none; margin: 0; width: 51px; height: 31px; border-radius: 99px; background: var(--track); cursor: pointer; transition: background-color .25s; }
+.switch::before { content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.2); transition: transform .3s var(--ease); }
+.switch::after { content: ""; position: absolute; inset: -7px 0; }
 .switch:checked { background: var(--ok); }
 .switch:checked::before { transform: translateX(20px); }
-.switch:active::before { width: 33px; }
-.switch:checked:active::before { transform: translateX(14px); }
-@media (prefers-reduced-motion: reduce) { .switch, .switch::before, .toggle-row .logo, .toggle-row .toggle-name { transition: none; } }
-.widget-head { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; padding: 0; color: inherit; text-align: left; }
-.widget-head .tri { color: var(--text-faint); }
 
-.bottom { display: flex; justify-content: center; margin-top: 24px; }
-.bottom .text-btn { min-height: 36px; padding: 0 12px; border-radius: 8px; background: var(--ink-2); }
-.bottom .text-btn:hover { background: var(--ink-3); }
-.login { display: flex; flex-direction: column; gap: 12px; }
+.primary, .secondary { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 50px; border-radius: 25px; font-weight: 600; text-align: center; }
+.primary { background: var(--accent-fill); color: #fff; }
+.secondary { background: var(--fill); color: var(--accent-text); }
+.primary-sm { display: inline-flex; align-items: center; min-height: 44px; padding: 0 1.125rem; border-radius: 22px; background: var(--accent-fill); color: #fff; font-size: .9375rem; font-weight: 600; }
+.panel { display: flex; flex-direction: column; gap: .75rem; padding: 0 1rem 1rem; }
+.sheet > .panel { padding: 0; }
+.steps { margin: 0; padding-left: 1.5rem; line-height: 1.45; }
+.steps li + li { margin-top: .5rem; }
+textarea, input:not([type="checkbox"]) { width: 100%; min-height: 48px; font: inherit; padding: .75rem 1rem; border: 0; border-radius: 14px; background: var(--fill); color: var(--label); }
+.code { font: 600 1.75rem/1.2 var(--mono); letter-spacing: .1em; text-align: center; padding: 1rem; background: var(--fill); border-radius: 14px; user-select: all; }
+pre.raw { margin: 0; padding: .75rem 1rem 1rem; font: .75rem/1.6 var(--mono); color: var(--label-2); overflow: auto; max-height: 240px; }
+.confirm { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+.confirm p { grid-column: 1 / -1; font-size: .9375rem; color: var(--label-2); text-align: center; }
+.confirm .secondary.danger { color: var(--red-text); }
+.plain-page { padding-top: calc(env(safe-area-inset-top) + 60px); }
+.plain-page > .card { max-width: 28rem; }
+.setup { padding: 0 1rem 1rem; line-height: 1.5; }
+.login .card-head, .login > .note, .login > .err { padding: 0; min-height: 0; }
+.login { display: flex; flex-direction: column; gap: .75rem; padding: 1rem; }
 
-/* 넓은 화면: 서비스 카드 2열, 설정 카드는 한 줄 전체 */
 @media (min-width: 760px) {
-  .cards { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
-  .card:has(.widget-head) { grid-column: 1 / -1; }
-  main > .card { max-width: 28rem; }
+  main { padding-left: 1.5rem; padding-right: 1.5rem; }
+  .cards { grid-template-columns: 1fr 1fr; align-items: start; }
+  .backdrop { align-items: center; }
+  .sheet { border-radius: 34px; padding-bottom: 1.25rem; }
+  .backdrop.opening .sheet { animation-name: fade; }
+  .card-head:hover, button.row:hover { background: var(--fill); }
 }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+@media (prefers-reduced-transparency: reduce) { .glass { background: var(--cell); -webkit-backdrop-filter: none; backdrop-filter: none; } }
 `;
 
 const SCRIPT = `
@@ -263,34 +215,40 @@ function period(label) {
   return m ? Number(m[1]) * { 일: 86400, 시간: 3600, 분: 60 }[m[2]] : null;
 }
 
+function icon(name) { return el("span", { class: "i i-" + name, "aria-hidden": "true" }); }
+function chevron() { return el("span", { class: "i chev", "aria-hidden": "true" }); }
+
+// 막대의 색은 사용률, 세로선은 초기화 주기에서 지금 위치예요.
 function renderWindow(w) {
-  const p = Math.max(0, Math.min(100, w.used_percent));
-  const color = levelColor(p);
+  const p = Math.max(0, Math.min(100, w.used_percent)), shown = String(Math.round(w.used_percent));
   return el("div", { class: "win" },
-    el("div", { class: "win-top" },
-      el("span", { class: "win-label" }, w.label),
-      el("span", { class: "pct", style: "color:" + color },
-        el("span", { class: "pct-num" }, String(Math.round(w.used_percent))),
-        el("span", { class: "pct-sign" }, "%"))),
-    el("div", { class: "bar" },
-      el("div", { class: "shade", "data-label": w.label, "data-until": w.resets_at || "" }),
-      el("div", { class: "fill", style: "width:" + (p ? "max(" + p + "%, 6px)" : "0%") + ";background:" + color })),
-    el("div", { class: "win-bottom" },
-      el("span", { class: "win-left", "data-reset": w.resets_at || "" }),
-      el("span", { class: "win-at" }, w.resets_at ? fmtAt(w.resets_at) : "")),
-    el("span", { class: "period-elapsed", hidden: true }));
+    el("span", { class: "win-label" }, w.label),
+    el("div", { class: "pct" }, shown, el("small", {}, "%")),
+    el("div", { class: "bar", role: "meter", "aria-label": w.label + " 사용률", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(Math.round(p)) },
+      el("div", { class: "fill", style: "width:" + (p ? "max(" + p + "%, 8px)" : "0%") + ";background:" + levelColor(p) }),
+      el("span", { class: "now", hidden: true, "data-label": w.label, "data-until": w.resets_at || "" })),
+    el("span", { class: "win-left", "data-reset": w.resets_at || "" }));
+}
+
+// 주간 한도만 있는 서비스도 '주간'이 다른 카드와 같은 자리에 오게 왼쪽 칸을 채워요.
+function renderWindows(name, list) {
+  return el("div", { class: "windows" },
+    PROVIDERS[name].weeklyOnly ? el("div", { class: "win none" }, el("span", { class: "win-label" }, "5시간"), el("p", {}, "한도 없음")) : null,
+    list.map(renderWindow));
+}
+
+// 초기화 주기가 몇 % 지났는지. 초기화 시각이나 주기를 모르면 null이에요.
+function elapsedOf(label, resetsAt) {
+  const length = period(label), left = resetsAt - Date.now() / 1000;
+  return length && left > 0 ? Math.max(0, 1 - left / length) * 100 : null;
 }
 
 function tickResets() {
   const now = Date.now() / 1000;
-  document.querySelectorAll(".shade").forEach((shade) => {
-    const length = period(shade.dataset.label);
-    const left = Number(shade.dataset.until) - now;
-    const elapsed = length && left > 0 ? Math.max(0, 1 - left / length) : null;
-    shade.style.width = elapsed === null ? "0%" : (elapsed * 100).toFixed(2) + "%";
-    const caption = shade.closest(".win").querySelector(".period-elapsed");
-    caption.hidden = elapsed === null;
-    caption.textContent = elapsed === null ? "" : "기간 " + Math.round(elapsed * 100) + "% 지남";
+  document.querySelectorAll(".now").forEach((n) => {
+    const passed = elapsedOf(n.dataset.label, Number(n.dataset.until));
+    n.hidden = passed === null;
+    if (passed !== null) n.style.left = "clamp(2px, " + passed.toFixed(2) + "%, calc(100% - 2px))";
   });
   document.querySelectorAll("[data-reset]").forEach((n) => {
     const t = Number(n.dataset.reset);
@@ -300,7 +258,8 @@ function tickResets() {
 
 // ---- 화면 상태 ----
 // 다시 그려도 입력값·열림 상태가 유지되도록 여기에 보관해요.
-const ui = { raw: {}, confirm: null, refreshing: false, widgetOpen: false, servicesOpen: false, servicesMsg: "" };
+// sheet: 열려 있는 시트 (null, 서비스 이름, "services", "widget")
+const ui = { sheet: null, opener: null, raw: {}, confirm: null, refreshing: false, servicesMsg: "" };
 const SERVICES = SERVICE_LIST.map((s) => s.id);
 const flows = { paste: {}, device: {} };
 
@@ -480,47 +439,91 @@ function connectPanel(name) {
 
 // ---- 카드 ----
 
-function renderFoot(name, s) {
-  const u = s.usage || {};
-  const meta = [];
-  if (u.fetched_at) meta.push("최근 갱신: " + ago(u.fetched_at));
-  if (s.relay) meta.push("GitHub Actions로 갱신");
-  const foot = el("div", { class: "foot" });
-  if (meta.length) foot.append(el("span", { class: "meta" }, meta.join(" · ")));
-
-  if (name === "codex") {
-    const n = relayWaitNote();
-    if (n) foot.append(n);
-    const stale = s.relay && relayStaleNote(u);
-    if (stale) foot.append(stale);
+// 카드에는 지금 손볼 일(오류·갱신 중)만 보여주고, 나머지는 카드를 눌러 여는 시트에 둬요.
+function renderNotices(name, s) {
+  const u = s.usage || {}, secret = SECRET_INFO[name], out = [];
+  if (s.relay || secret) out.push(relayWaitNote(name), s.usage && relayStaleNote(u));
+  if (s.usage && !u.ok && (u.error || secret)) {
+    // Muse의 로그인 만료 안내는 쿠키를 바꾸는 방법까지 담고 있어서 그대로 보여줘요.
+    out.push(el("span", { class: "err" }, !u.needs_reconnect ? "갱신 실패: " + (u.error || "")
+      : secret ? u.error : "로그인이 만료됐어요. 다시 연결해 주세요. (" + u.error + ")"));
+    if (name === "codex" && !s.relay) out.push(el("span", { class: "note" }, "Codex는 Cloudflare에서 직접 조회하면 막혀요. Worker에 Secret RELAY_SECRET을 등록하면 GitHub Actions 중계로 바뀌어요."));
   }
-  if (s.usage && !u.ok && u.error) {
-    foot.append(el("span", { class: "err" }, u.needs_reconnect ? "로그인이 만료됐어요. 다시 연결해 주세요. (" + u.error + ")" : "갱신 실패: " + u.error));
-    if (name === "codex" && !s.relay) {
-      foot.append(el("span", { class: "note" }, "Codex는 Cloudflare에서 직접 조회하면 막혀요. Worker에 Secret RELAY_SECRET을 등록하면 GitHub Actions 중계로 바뀌어요."));
-    }
-  }
-
-  const open = !!ui.raw[name];
-  const row = el("div", { class: "foot-row" });
-  row.append(u.raw
-    ? el("button", { class: "text-btn", onclick: () => { ui.raw[name] = !open; render(); } },
-        el("span", { class: "tri" + (open ? " open" : ""), "aria-hidden": "true" }), "원본 응답")
-    : el("span"));
   if (u.needs_reconnect) {
-    row.append(connectButton(name, "다시 연결"));
-  } else if (ui.confirm === name) {
-    row.append(el("div", { class: "confirm" },
-      el("span", { class: "confirm-q" }, "해제할까요?"),
-      el("button", { class: "chip cancel", onclick: () => { ui.confirm = null; render(); } }, "취소"),
-      el("button", { class: "chip danger", onclick: () => disconnect(name) }, "해제")));
-  } else {
-    row.append(el("button", { class: "disc-btn", onclick: () => { ui.confirm = name; render(); } }, "연결 해제"));
+    if (secret) out.push(secretNote(secret));
+    else out.push(el("div", { class: "status-row" }, el("span"), connectButton(name, "다시 연결")), connectPanel(name));
   }
-  foot.append(row);
-  if (open && u.raw) foot.append(el("pre", { class: "raw" }, JSON.stringify(u.raw, null, 2)));
-  if (u.needs_reconnect) { const p = connectPanel(name); if (p) foot.append(p); }
-  return foot;
+  return out.filter(Boolean);
+}
+
+function secretNote(info) {
+  return el("p", { class: "note" }, "GitHub의 " + info.secret + "를 등록·갱신한 뒤 'Codex·Muse 사용량 중계'를 실행하세요. 로그인 쿠키는 채팅에 보내지 마세요.");
+}
+
+// ---- 시트: 아래에서 올라오는 상세·설정 화면 ----
+
+function row(title, value, extra) {
+  return el("div", { class: "row" }, el("div", { class: "row-main" }, title, extra ? el("small", {}, extra) : null), value ? el("span", { class: "row-value" }, value) : null);
+}
+function linkRow(title, value, onclick) {
+  return el("button", { class: "row", onclick }, el("div", { class: "row-main" }, title), value ? el("span", { class: "row-value" }, value) : null, chevron());
+}
+
+function serviceSheet(name) {
+  const s = state[name] || {}, u = s.usage || {}, info = SECRET_INFO[name], open = !!ui.raw[name];
+  const out = [el("div", { class: "group" }, (u.windows || []).map((w) => {
+    const e = elapsedOf(w.label, w.resets_at);
+    return row(w.label, [Math.round(w.used_percent) + "% 사용", e === null ? null : el("small", {}, "기간 " + Math.round(e) + "% 지남")], w.resets_at ? fmtAt(w.resets_at) + " 초기화" : "초기화 시각 정보 없음");
+  }), info && u.topup_tokens > 0 ? row("추가 토큰", tokenCount(u.topup_tokens) + " 남음") : null)];
+  out.push(el("div", { class: "group" },
+    u.plan ? row("요금제", u.plan) : null,
+    u.fetched_at ? row("최근 갱신", ago(u.fetched_at)) : null,
+    row("갱신 방식", s.relay || info ? "GitHub Actions" : "Cloudflare"),
+    u.raw ? el("button", { class: "row", "aria-expanded": String(open), onclick: () => { ui.raw[name] = !open; render(); } }, el("div", { class: "row-main" }, "원본 응답"), el("span", { class: "row-value" }, open ? "접기" : "보기")) : null,
+    open && u.raw ? el("pre", { class: "raw" }, JSON.stringify(u.raw, null, 2)) : null));
+  if (info) out.push(el("div", { class: "group" },
+    el("a", { class: "row", href: info.site, target: "_blank", rel: "noopener noreferrer" }, info.siteLabel),
+    el("a", { class: "row", href: info.docs, target: "_blank", rel: "noopener noreferrer" }, info.docsLabel)));
+  else if (ui.confirm === name) out.push(el("div", { class: "confirm", style: "margin-top:1.25rem" },
+    el("p", {}, "해제하면 이 서비스의 사용량을 더 볼 수 없어요. 다시 보려면 새로 로그인해야 해요."),
+    el("button", { class: "secondary", onclick: () => { ui.confirm = null; render(); } }, "취소"),
+    el("button", { class: "secondary danger", onclick: () => { closeSheet(); disconnect(name); } }, "연결 해제")));
+  else out.push(el("div", { class: "group" }, el("button", { class: "row danger", onclick: () => { ui.confirm = name; render(); } }, "연결 해제")));
+  return out;
+}
+
+function openSheet(id) {
+  ui.sheet = id; ui.confirm = null; ui.opener = document.activeElement && document.activeElement.getAttribute("aria-label");
+  render();
+  $(".backdrop").classList.add("opening");
+  $(".sheet .glass").focus({ preventScroll: true });
+}
+function closeSheet() {
+  const opener = ui.opener;
+  ui.sheet = null; ui.confirm = null; ui.servicesMsg = "";
+  render();
+  // 시트를 연 버튼으로 돌아가요. (키보드·VoiceOver)
+  const back = [...document.querySelectorAll("button[aria-label]")].find((b) => b.getAttribute("aria-label") === opener);
+  if (back) back.focus({ preventScroll: true });
+}
+
+const SHEETS = {
+  services: { title: "표시할 서비스", body: renderServicesSheet },
+  widget: { title: "iOS 위젯", body: renderWidgetSheet },
+};
+function renderSheet() {
+  const id = ui.sheet, old = document.querySelector(".sheet");
+  if (!id) { if (old && old.parentNode) { $("#sheet").replaceChildren(); document.body.classList.remove("locked"); } return; }
+  // 값이 새로 와서 다시 그려도 스크롤과 포커스가 그대로 있게 해요.
+  const top = old ? old.scrollTop : 0, focused = old && old.contains(document.activeElement) && document.activeElement.getAttribute("aria-label");
+  const title = SHEETS[id] ? SHEETS[id].title : PROVIDERS[id].title;
+  const sheet = el("section", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": title },
+    el("div", { class: "sheet-head" }, el("span"), el("h2", {}, title), el("button", { class: "glass", "aria-label": "닫기", onclick: closeSheet }, icon("close"))),
+    SHEETS[id] ? SHEETS[id].body() : serviceSheet(id));
+  $("#sheet").replaceChildren(el("div", { class: "backdrop", onclick: (e) => { if (e.target === e.currentTarget) closeSheet(); } }, sheet));
+  document.body.classList.add("locked");
+  sheet.scrollTop = top;
+  if (focused) { const b = [...sheet.querySelectorAll("[aria-label]")].find((n) => n.getAttribute("aria-label") === focused); if (b) b.focus({ preventScroll: true }); }
 }
 
 // GitHub Actions가 갱신하는 서비스(Codex·Muse)의 값이 45분 넘게 그대로일 때 알려줘요.
@@ -547,40 +550,35 @@ function renderCard(name) {
   const meta = PROVIDERS[name];
   const s = state[name] || { connected: false, usage: null };
   const u = s.usage;
-  const card = el("section", { class: "card" },
-    el("div", { class: "card-head" },
-      logoEl(meta),
-      el("h2", {}, meta.title),
-      u && u.plan ? el("span", { class: "badge" }, u.plan) : null));
-
-  if (SECRET_INFO[name]) return renderSecretCard(name, card, s);
-
+  const head = [logoEl(meta), el("h2", {}, meta.title), u && u.plan ? el("span", { class: "plan" }, u.plan) : null];
+  const card = el("section", { class: "card" }, s.connected
+    ? el("button", { class: "card-head", "aria-label": meta.title + " 자세히", onclick: () => openSheet(name) }, head, chevron())
+    : el("div", { class: "card-head" }, head));
+  if (!s.connected && SECRET_INFO[name]) {
+    const info = SECRET_INFO[name];
+    card.append(el("p", { class: "empty" }, "연결 안 됨"), secretNote(info),
+      el("a", { class: "text-link", href: info.docs, target: "_blank", rel: "noopener noreferrer" }, info.docsLabel));
+    return card;
+  }
   if (!s.connected && s.configured === false) {
     const hint = SETUP_HINT[name];
-    card.append(el("div", { class: "status-row" }, el("span", { class: "status-text" }, "설정 필요")));
-    card.append(el("p", { class: "note" }, "Cloudflare → 이 Worker → Settings → Variables and Secrets에 " + hint.secrets + "을 Secret으로 넣으면 연결할 수 있어요."));
-    card.append(el("a", { class: "text-btn", href: hint.docs, target: "_blank", rel: "noopener noreferrer" }, hint.label));
+    card.append(el("p", { class: "empty" }, "설정 필요"),
+      el("p", { class: "note" }, "Cloudflare → 이 Worker → Settings → Variables and Secrets에 " + hint.secrets + "을 Secret으로 넣으면 연결할 수 있어요."),
+      el("a", { class: "text-link", href: hint.docs, target: "_blank", rel: "noopener noreferrer" }, hint.label));
     return card;
   }
   if (!s.connected) {
-    card.append(el("div", { class: "status-row" },
-      el("span", { class: "status-text" }, "연결 안 됨"),
+    card.append(el("div", { class: "status-row" }, el("span", { class: "status-text" }, "연결 안 됨"),
       connectButton(name, PASTE[name] && flows.paste[name].open ? "로그인 열기" : "연결하기")));
     const p = connectPanel(name);
     if (p) card.append(p);
     return card;
   }
-
-  if (u && u.windows && u.windows.length) {
-    card.append(el("div", { class: "windows" }, u.windows.map(renderWindow)));
-  } else if (!u) {
-    card.append(el("p", { class: "empty" }, s.relay
-      ? "GitHub Actions의 첫 갱신을 기다리는 중이에요. 레포 → Actions → 'Codex·Muse 사용량 중계' → Run workflow로 바로 실행할 수 있어요."
-      : "아직 사용량이 없어요. 새로고침을 눌러보세요."));
-  } else {
-    card.append(el("p", { class: "empty" }, "사용량 정보가 없어요."));
-  }
-  card.append(renderFoot(name, s));
+  if (u && u.windows && u.windows.length) card.append(renderWindows(name, u.windows));
+  else card.append(el("p", { class: "empty" }, u ? "사용량 정보가 없어요." : s.relay
+    ? "GitHub Actions의 첫 갱신을 기다리는 중이에요. 레포 → Actions → 'Codex·Muse 사용량 중계' → Run workflow로 바로 실행할 수 있어요."
+    : "아직 사용량이 없어요. 새로고침을 눌러보세요."));
+  card.append(...renderNotices(name, s));
   return card;
 }
 
@@ -601,36 +599,6 @@ function tokenCount(n) {
   return n.toLocaleString("ko-KR");
 }
 
-function renderSecretCard(name, card, s) {
-  const info = SECRET_INFO[name];
-  const u = s.usage;
-  card.append(el("p", { class: "note" }, info.note));
-  if (s.connected && u && u.windows && u.windows.length) {
-    card.append(el("div", { class: "windows" }, u.windows.map(renderWindow)));
-  } else {
-    card.append(el("p", { class: "empty" }, s.connected ? "아직 사용량이 없어요." : "연결 안 됨"));
-  }
-  const foot = el("div", { class: "foot" });
-  // Muse는 주간 한도와 따로 쓰는 추가 토큰(만료 없음)이 있어요.
-  if (s.connected && u && u.topup_tokens > 0) foot.append(el("span", { class: "meta" }, "추가 토큰 " + tokenCount(u.topup_tokens) + " 남음"));
-  const meta = [];
-  if (u && u.fetched_at) meta.push("최근 갱신: " + ago(u.fetched_at));
-  if (s.connected) meta.push("GitHub Actions로 갱신");
-  if (meta.length) foot.append(el("span", { class: "meta" }, meta.join(" · ")));
-  // 로그인 만료 안내는 쿠키를 바꾸는 방법까지 담고 있어서 그대로 보여줘요.
-  if (u && !u.ok && s.connected) foot.append(el("span", { class: "err" }, u.needs_reconnect ? u.error : "갱신 실패: " + (u.error || "")));
-  const stale = s.connected && u && relayStaleNote(u);
-  if (stale) foot.append(stale);
-  const waiting = relayWaitNote(name);
-  if (waiting) foot.append(waiting);
-  if (!s.connected || (u && u.needs_reconnect)) {
-    foot.append(el("p", { class: "note" }, "GitHub의 " + info.secret + "를 등록·갱신한 뒤 'Codex·Muse 사용량 중계'를 실행하세요. 로그인 쿠키는 채팅에 보내지 마세요."));
-  }
-  foot.append(el("a", { class: "text-btn", href: info.docs, target: "_blank", rel: "noopener noreferrer" }, info.docsLabel));
-  foot.append(el("a", { class: "text-btn", href: info.site, target: "_blank", rel: "noopener noreferrer" }, info.siteLabel));
-  card.append(foot);
-  return card;
-}
 
 // ---- 보여줄 서비스 ----
 // 구독을 잠시 쉬는 서비스는 꺼 두면 대시보드와 위젯에서 숨고, 자동 조회도 하지 않아요.
@@ -646,51 +614,27 @@ function shownServices() {
   return serviceOrder().filter((name) => !hidden.has(name));
 }
 
-function renderServicesCard() {
-  const hidden = new Set(state.hidden || []);
-  const order = serviceOrder();
-  const card = el("section", { id: "services", class: "card", style: ui.servicesOpen ? null : "padding-bottom:20px" },
-    el("button", { class: "widget-head", onclick: () => { ui.servicesOpen = !ui.servicesOpen; render(); } },
-      el("h2", {}, "표시할 서비스"),
-      el("span", { class: "badge" }, (SERVICES.length - hidden.size) + "/" + SERVICES.length),
-      el("span", { class: "tri" + (ui.servicesOpen ? " open" : ""), "aria-hidden": "true" })));
-  if (!ui.servicesOpen) return card;
+function renderServicesSheet() {
+  const hidden = new Set(state.hidden || []), order = serviceOrder();
   let slot = 0;
-  const list = el("div", { class: "toggle-list" }, order.map((name, i) => {
-    const on = !hidden.has(name);
-    const title = PROVIDERS[name].title;
-    return el("div", { class: "toggle-row" + (on ? "" : " off") },
-      // 켜진 서비스의 위젯 자리 번호 (작은 위젯은 1~4번)
+  return [el("div", { class: "group" }, order.map((name, i) => {
+    const on = !hidden.has(name), title = PROVIDERS[name].title;
+    return el("div", { class: "row toggle-row" + (on ? "" : " off") },
       el("span", { class: "slot" }, on ? String(++slot) : ""),
       logoEl(PROVIDERS[name]),
       el("span", { class: "toggle-name" }, title),
-      el("button", { class: "order-btn", disabled: i === 0, "aria-label": title + " 위로", onclick: () => moveService(name, -1) }, "↑"),
-      el("button", { class: "order-btn", disabled: i === order.length - 1, "aria-label": title + " 아래로", onclick: () => moveService(name, 1) }, "↓"),
-      el("input", { type: "checkbox", role: "switch", class: "switch", checked: on, "aria-label": title + " 표시",
-        onchange: (e) => setHidden(name, !e.target.checked, e.target) }));
-  }));
-  card.append(el("div", { class: "panel" }, list,
-    el("span", { class: ui.servicesMsg ? "err" : "note" }, ui.servicesMsg ||
-      "↑↓로 순서를 바꾸면 대시보드와 위젯에 그 순서로 나와요. 작은·중간 위젯은 켜진 서비스 중 1~4번, 큰 위젯은 5번까지 보여줘요. 끈 서비스는 숨고 자동 조회도 멈춰요 (연결은 그대로).")));
-  card.append(el("div", { style: "height:6px" }));
-  return card;
+      el("span", { class: "order" },
+        el("button", { disabled: i === 0, "aria-label": title + " 위로", onclick: () => moveService(name, -1) }, icon("up")),
+        el("button", { disabled: i === order.length - 1, "aria-label": title + " 아래로", onclick: () => moveService(name, 1) }, icon("down"))),
+      el("input", { type: "checkbox", role: "switch", class: "switch", checked: on, "aria-label": title + " 표시", onchange: (e) => setHidden(name, !e.target.checked, e.target) }));
+  })),
+  el("p", { class: ui.servicesMsg ? "err foot-note" : "foot-note", style: "margin-bottom:0" }, ui.servicesMsg || "번호는 대시보드와 위젯에 나오는 순서예요. 작은·중간 위젯은 4번까지, 큰 위젯은 5번까지 보여줘요. 끄면 자동 조회도 멈추고 연결은 유지돼요.")];
 }
 
-// 위쪽 카드가 사라지거나 생겨도 '표시할 서비스' 카드가 화면에서 같은 자리에 있게 해요.
-function keepServicesInPlace() {
-  const before = document.getElementById("services");
-  const top = before ? before.getBoundingClientRect().top : null;
-  return () => {
-    const now = document.getElementById("services");
-    if (now && top !== null) window.scrollBy(0, now.getBoundingClientRect().top - top);
-  };
-}
 
 async function saveSettings(change, undo) {
   ui.servicesMsg = "";
-  const restore = keepServicesInPlace();
   render();
-  restore();
   try {
     const saved = await api("/api/settings", { method: "POST", body: JSON.stringify(change) });
     if (saved.hidden) state.hidden = saved.hidden;
@@ -699,9 +643,7 @@ async function saveSettings(change, undo) {
   } catch (e) {
     undo();
     ui.servicesMsg = "저장하지 못했어요: " + e.message;
-    const again = keepServicesInPlace();
     render();
-    again();
     return false;
   }
 }
@@ -733,26 +675,18 @@ async function moveService(name, step) {
 
 // ---- iOS 위젯 ----
 
-function renderWidgetCard() {
-  const card = el("section", { class: "card", style: ui.widgetOpen ? null : "padding-bottom:20px" },
-    el("button", { class: "widget-head", onclick: () => { ui.widgetOpen = !ui.widgetOpen; render(); } },
-      el("h2", {}, "iOS 위젯"),
-      el("span", { class: "tri" + (ui.widgetOpen ? " open" : ""), "aria-hidden": "true" })));
-  if (!ui.widgetOpen) return card;
+function renderWidgetSheet() {
   const msg = el("div", { class: "note" });
-  card.append(el("div", { class: "panel" },
+  return el("div", { class: "panel" },
     el("ol", { class: "steps" },
-      el("li", {}, "App Store에서 무료 앱 'Scriptable'을 설치하세요."),
+      el("li", {}, "App Store에서 무료 앱 Scriptable을 설치하세요."),
       el("li", {}, "아래 '위젯 스크립트 복사'를 누르세요."),
-      el("li", {}, "Scriptable에서 오른쪽 위 + → 붙여넣기 → 맨 위 제목을 'AI 사용량'으로 바꾸고 Done."),
-      el("li", {}, "홈 화면을 길게 눌러 + → Scriptable 위젯(작게/중간) 추가."),
-      el("li", {}, "위젯을 길게 눌러 '위젯 편집' → Script를 'AI 사용량'으로 고르세요.")),
+      el("li", {}, "Scriptable에서 오른쪽 위 +를 누르고 붙여넣은 뒤, 제목을 'AI 사용량'으로 바꾸세요."),
+      el("li", {}, "홈 화면을 길게 눌러 Scriptable 위젯을 추가하세요."),
+      el("li", {}, "위젯을 길게 눌러 '위젯 편집'에서 'AI 사용량'을 고르세요.")),
     el("button", { class: "primary", onclick: () => copyWidget(msg) }, "위젯 스크립트 복사"),
-    el("button", { class: "secondary", onclick: () => rotateWidgetKey(msg) }, "위젯 키 새로 만들기"),
-    msg,
-    el("span", { class: "note" }, "스크립트에는 위젯 전용 키가 들어 있어요. 누군가에게 보여줬다면 '위젯 키 새로 만들기'를 누르고 다시 복사하세요.")));
-  card.append(el("div", { style: "height:6px" }));
-  return card;
+    el("button", { class: "secondary", onclick: () => rotateWidgetKey(msg) }, "위젯 키 새로 만들기"), msg,
+    el("span", { class: "note" }, "스크립트에는 위젯 전용 키가 들어 있어요. 남에게 보여줬다면 키를 새로 만들고 다시 복사하세요."));
 }
 
 async function copyWidget(msg) {
@@ -790,7 +724,8 @@ function renderRefresh() {
   const btn = $("#refresh");
   const busy = ui.refreshing || Object.values(relayWait).some((w) => !w.error);
   btn.disabled = ui.refreshing;
-  btn.replaceChildren(busy ? el("span", { class: "spinner" }) : "", busy ? "갱신 중" : "새로고침");
+  btn.className = "glass" + (busy ? " busy" : "");
+  btn.setAttribute("aria-label", busy ? "갱신 중" : "새로고침");
 }
 
 function render() {
@@ -799,9 +734,13 @@ function render() {
   const active = document.activeElement;
   const wasTyping = active && active.tagName === "TEXTAREA" && !active.readOnly;
   const shown = shownServices();
-  $("#cards").replaceChildren(
-    ...(shown.length ? shown.map(renderCard) : [el("section", { class: "card" }, el("p", { class: "empty", style: "margin:0" }, "보여줄 서비스가 없어요. 아래 '표시할 서비스'에서 켜 주세요."))]),
-    renderServicesCard(), renderWidgetCard());
+  const times = shown.map((n) => state[n] && state[n].usage && state[n].usage.fetched_at).filter(Boolean);
+  $("#updated").textContent = times.length ? ago(Math.min(...times)) + " 갱신" : "";
+  $("#cards").replaceChildren(...(shown.length ? shown.map(renderCard) : [el("section", { class: "card" }, el("p", { class: "empty", style: "padding:1rem" }, "보여줄 서비스가 없어요. 아래 '표시할 서비스'에서 켜 주세요."))]));
+  $("#settings").replaceChildren(
+    linkRow("표시할 서비스", (SERVICES.length - (state.hidden || []).length) + "/" + SERVICES.length, () => openSheet("services")),
+    linkRow("iOS 위젯", "", () => openSheet("widget")));
+  renderSheet();
   if (wasTyping) { const t = document.querySelector(".panel textarea"); if (t) t.focus(); }
   tickResets();
 }
@@ -880,6 +819,8 @@ $("#logout").addEventListener("click", logout);
 // 다른 탭에서 돌아왔을 때 숫자만 새로 받아와요. 입력 중인 코드와 진행 상태는 flows에 남아 있어요.
 document.addEventListener("visibilitychange", () => { if (!document.hidden && !anyPaste("busy")) load(false); });
 setInterval(tickResets, 15000);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && ui.sheet) closeSheet(); });
+addEventListener("scroll", () => document.body.classList.toggle("scrolled", scrollY > 44), { passive: true });
 // 최신 서버 상태를 읽고, 중계 데이터가 오래됐으면 서버가 조회를 요청해요.
 setInterval(() => { if (!document.hidden && !anyPaste("busy") && !anyPaste("open") && !Object.keys(flows.device).length) load(false); }, 60000);
 // 위젯의 새로고침 아이콘은 /?refresh=1로 열려요. 바로 새로 조회하고 주소는 원래대로 돌려놔요.
@@ -909,7 +850,7 @@ function shell(body, script = "") {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#111113">
+<meta name="theme-color" content="#000000">
 <meta name="color-scheme" content="dark">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -922,45 +863,46 @@ function shell(body, script = "") {
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <style>${STYLE}</style>
 </head>
-<body><main>${body}</main>${script ? `<script>${script}</script>` : ""}</body>
+<body><main${script === SCRIPT ? "" : ' class="plain-page"'}>${body}</main>${script ? `<script>${script}</script>` : ""}</body>
 </html>`;
 }
 
-const TITLE = `<div class="top-text"><h1>AI 사용량</h1><p class="subtitle">${SERVICE_LIST.map((s) => s.title).join("·")} 사용량</p></div>`;
+const TITLE = `<div class="hero"><h1>AI 사용량</h1><p class="subtitle">${SERVICE_LIST.map((s) => s.title).join("·")} 사용량</p></div>`;
 
 export function renderPage({ authed, setupMissing }) {
   if (setupMissing) {
     return shell(`
-<header class="top">${TITLE}</header>
+<header>${TITLE}</header>
 <section class="card">
   <div class="card-head"><h2>설정이 하나 남았어요</h2></div>
-  <p class="steps" style="padding:0;margin:14px 0 6px">Cloudflare 대시보드 → 이 Worker → <b>Settings → Variables and Secrets</b>에서
+  <p class="setup">Cloudflare 대시보드 → 이 Worker → <b>Settings → Variables and Secrets</b>에서
   <b>Secret</b> 타입으로 <code>DASHBOARD_PASSWORD</code>를 추가해 주세요. 저장하면 바로 적용돼요.</p>
 </section>`);
   }
   if (!authed) {
     return shell(
       `
-<header class="top">${TITLE}</header>
+<header>${TITLE}</header>
 <form id="login" class="card login">
   <div class="card-head"><h2>로그인</h2></div>
   <span class="note">대시보드 비밀번호를 입력하세요.</span>
-  <input id="pw" type="password" autocomplete="current-password" required>
+  <input id="pw" type="password" aria-label="대시보드 비밀번호" autocomplete="current-password" required>
   <button type="submit" class="primary">들어가기</button>
   <div id="err" class="err"></div>
-  <div style="height:6px"></div>
 </form>`,
       LOGIN_SCRIPT
     );
   }
   return shell(
     `
-<header class="top">
-  ${TITLE}
-  <button id="refresh" class="refresh">새로고침</button>
-</header>
+<header class="top"><span class="top-title" aria-hidden="true">AI 사용량</span><button id="refresh" class="glass" aria-label="새로고침"><span class="i i-refresh" aria-hidden="true"></span></button></header>
+<div class="hero"><h1>AI 사용량</h1><p id="updated" class="subtitle"></p></div>
 <div id="cards" class="cards"><p class="empty">불러오는 중…</p></div>
-<div class="bottom"><button id="logout" class="text-btn">로그아웃</button></div>`,
+<p class="foot-note">막대의 세로선은 초기화까지의 기간 중 지금 위치예요. 색이 세로선을 넘으면 기간보다 빨리 쓰고 있다는 뜻이에요.</p>
+<p class="head-note">설정</p>
+<div id="settings" class="group"></div>
+<div class="group"><button id="logout" class="row danger">로그아웃</button></div>
+<div id="sheet"></div>`,
     SCRIPT
   );
 }
