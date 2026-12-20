@@ -137,7 +137,7 @@ function windowOf(raw) {
 }
 
 // '원본 응답'에 남길 구독 사용량의 모양. 숫자·참거짓은 그대로, 글자는 짧은 것만 남겨요. (계정 정보·API 키는 넣지 않아요)
-function shapeOf(v, depth = 0) {
+export function shapeOf(v, depth = 0) {
   if (v === null || typeof v === "number" || typeof v === "boolean") return v;
   if (typeof v === "string") return v.length <= 40 && !v.includes("@") ? v : `<글자 ${v.length}자>`;
   if (depth > 3) return "<…>";
