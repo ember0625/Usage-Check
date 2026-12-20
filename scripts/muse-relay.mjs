@@ -127,6 +127,20 @@ export async function fetchUsage(rawCookie, { fetchImpl = fetch, cache = readCac
   throw new MuseError("schema");
 }
 
+// 검사 전용 실행에서 쿠키 이름과 만료 시각만 보여줘요. (값은 보여주지 않아요)
+export function cookieSummary(raw, now = Date.now() / 1000) {
+  const text = String(raw || "").trim();
+  if (!text.startsWith("[")) return "형식: Header String · 이름: " + text.split(";").map((p) => p.split("=")[0].trim()).filter((n) => /^[\w.-]{1,60}$/.test(n)).join(", ");
+  let items = [];
+  try { items = JSON.parse(text); } catch { return "형식: JSON (읽기 실패)"; }
+  return "형식: JSON · " + items.filter((c) => String(c?.domain || "").toLowerCase().replace(/^\./, "") === "muse.ai").map((c) => {
+    const name = /^[\w.-]{1,60}$/.test(c.name) ? c.name : "?";
+    if (c.session === true || c.expirationDate == null) return name + "(세션)";
+    const left = c.expirationDate - now;
+    return `${name}(${new Date(c.expirationDate * 1000).toISOString().slice(0, 16)}${left <= 0 ? " 만료됨" : ""})`;
+  }).join(", ");
+}
+
 export async function runRelay(env = process.env, { fetchImpl = fetch, log = console.log, error = console.error } = {}) {
   const cookie = env.MUSE_COOKIE || "";
   let cacheChanged = false;
@@ -138,6 +152,7 @@ export async function runRelay(env = process.env, { fetchImpl = fetch, log = con
   // PR 브랜치에서는 실제 서버 조회만 확인하고 대시보드에 보내지 않아요.
   if (env.MUSE_CHECK_ONLY === "true") {
     if (!cookie.trim()) { log("Muse가 설정되지 않아 건너뜀."); return finish(0); }
+    log("Muse 쿠키 " + cookieSummary(cookie));
     try {
       const data = await fetchUsage(cookie, { fetchImpl, onCache });
       log("Muse 서버 조회 성공 (검사 전용: 대시보드 변경 없음)");
