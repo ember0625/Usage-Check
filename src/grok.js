@@ -2,9 +2,9 @@ import { tokenStore } from "./tokens.js";
 import { AuthExpiredError } from "./util.js";
 import { requestUsage, normalize } from "./grok-protocol.js";
 
-export const startLogin = (env) => tokenStore(env).grokLogin("start");
-export const pollLogin = (env) => tokenStore(env).grokLogin("poll");
-export const disconnect = (env) => tokenStore(env).grokLogin("disconnect");
+export const startLogin = (env) => tokenStore(env).deviceLogin("grok", "start");
+export const pollLogin = (env) => tokenStore(env).deviceLogin("grok", "poll");
+export const disconnect = (env) => tokenStore(env).deviceLogin("grok", "disconnect");
 
 export async function fetchUsage(env) {
   const store = tokenStore(env);

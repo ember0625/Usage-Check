@@ -32,7 +32,7 @@ const dashboard = (suffix = "") => mf.dispatchFetch("https://worker.test/api/usa
 
 test("relay auth, validated storage, errors, widget and cookie removal work through the real Worker", async () => {
   assert.equal((await send({ ok: true, data: usage }, "wrong")).status, 401);
-  assert.equal(await state("usage:muse"), null);
+  assert.equal(await state("cookie:muse"), null);
   assert.equal((await send({ ok: true, data: { windows: [{ ...usage.windows[0], used_percent: "24" }] } })).status, 400);
   assert.equal((await send({ ok: true, data: { ...usage, cookie: "must-not-store" } })).status, 200);
   let result = await (await dashboard()).json();
@@ -86,9 +86,9 @@ test("generated dashboard and Scriptable scripts parse", () => {
 
 test("stale dashboard and widget share refresh requests and newly relayed results", async () => {
   await send({ ok: true, data: usage });
-  const old = await state("usage:muse");
+  const old = await state("cookie:muse");
   old.fetched_at = Math.floor(Date.now() / 1000) - 3600;
-  await store.setState("usage:muse", old);
+  await store.setState("cookie:muse", old);
   await store.setState("dispatch:codex", null);
   const count = outbound.length;
   const page = await (await dashboard()).json();

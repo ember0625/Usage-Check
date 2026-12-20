@@ -3,6 +3,7 @@ import * as codex from "./codex.js";
 import * as grok from "./grok.js";
 import * as antigravity from "./antigravity.js";
 import * as gemini from "./gemini.js";
+import * as muse from "./muse-account.js";
 import { validateUsage as validateMuseUsage, ERROR_MESSAGES as MUSE_ERRORS } from "./muse.js";
 import { ICON_SVG, renderPage } from "./page.js";
 import { widgetScript } from "./widget.js";
@@ -14,7 +15,9 @@ import { AuthExpiredError, randomToken } from "./util.js";
 export { TokenStore } from "./tokens.js";
 
 // 로그인 토큰이 있는 서비스의 로그인·조회 코드 (이름은 services.js의 TOKEN_SERVICES와 같아요)
-const PROVIDERS = { claude, codex, gemini, grok, antigravity };
+const PROVIDERS = { claude, codex, gemini, grok, antigravity, muse };
+// 로그인 대기·연결 해제 때 저장소가 사용량까지 지우는 서비스
+const DEVICE_IN_STORE = ["grok", "muse"];
 // 붙여넣기로 로그인하는 서비스 (로그인 페이지에 코드가 나와요)
 const PASTE_LOGIN = idsWithLogin("paste");
 const LOGIN_PAGE = new RegExp(`^/(${PASTE_LOGIN.join("|")})/login$`);
@@ -126,7 +129,7 @@ async function handle(request, env, ctx) {
       out = await overviewFrom(env, snap);
     }
     if (dispatch) out.codex.dispatch = dispatch;
-    for (const id of SECRET_SERVICES) if (dispatch && out[id].connected) out[id].dispatch = dispatch;
+    for (const id of SECRET_SERVICES) if (dispatch && out[id].relay && out[id].connected) out[id].dispatch = dispatch;
     return json(out);
   }
 
@@ -172,16 +175,18 @@ async function handle(request, env, ctx) {
     if (action === "poll" && service(name).login === "device") {
       const r = await p.pollLogin(env);
       if (!r.pending && !r.error) {
-        // Grok은 저장소(grokLogin)가 로그인하면서 이미 지웠어요.
-        if (name !== "grok") await stateSet(env, `usage:${name}`, null);
-        if (name === "grok") await refreshOne(env, name);
-        else ctx.waitUntil(refreshOne(env, name));
+        // Grok·Muse는 저장소(deviceLogin)가 로그인하면서 이미 지웠어요. 바로 조회해서 화면에 보여줘요.
+        if (DEVICE_IN_STORE.includes(name)) await refreshOne(env, name);
+        else {
+          await stateSet(env, `usage:${name}`, null);
+          ctx.waitUntil(refreshOne(env, name));
+        }
       }
       return json(r);
     }
     if (action === "disconnect") {
       await p.disconnect(env);
-      if (name !== "grok") await stateSet(env, `usage:${name}`, null);
+      if (!DEVICE_IN_STORE.includes(name)) await stateSet(env, `usage:${name}`, null);
       return json({ ok: true });
     }
   }
@@ -250,7 +255,7 @@ function hiddenOf(snap) {
 
 // 대시보드·위젯·중계 요청이 쓰는 값을 저장소에 한 번만 물어서 가져와요.
 // 결과: { connected: { claude, codex }, "usage:claude": …, "usage:codex": …, … }
-const SNAPSHOT_KEYS = [...SERVICE_IDS.map((id) => `usage:${id}`), "dispatch:codex", LOGIN_TOKEN_KEY, "settings:hidden", "settings:order"];
+const SNAPSHOT_KEYS = [...SERVICE_IDS.map((id) => `usage:${id}`), ...SECRET_SERVICES.map((id) => `cookie:${id}`), "dispatch:codex", LOGIN_TOKEN_KEY, "settings:hidden", "settings:order"];
 
 async function snapshot(env) {
   const { connected, state } = await tokenStore(env).overview(SNAPSHOT_KEYS);
@@ -273,9 +278,17 @@ async function overviewFrom(env, snap, { skipLoginToken = false } = {}) {
     if (!relayMode && usage?.via) usage = null;
     out[name] = { connected: snap.connected[name], usage, relay: relayMode };
   }
+  // Muse: Meta 계정을 연결했으면 그 값을 써요. 아니면 예전 쿠키 중계(GitHub Actions)의 값을 보여줘요.
   for (const id of SECRET_SERVICES) {
-    const usage = snap[`usage:${id}`];
-    out[id] = { connected: usage?.configured === true, usage, relay: true };
+    const cookie = snap[`cookie:${id}`];
+    if (out[id].connected) {
+      // 추가 토큰은 계정 응답에 없어서, 하루 안에 받은 쿠키 중계 값이 있으면 더해요.
+      const u = out[id].usage;
+      if (u && cookie?.ok && cookie.topup_tokens > 0 && now() - (cookie.fetched_at || 0) < 86400) out[id].usage = { ...u, topup_tokens: cookie.topup_tokens };
+      out[id].account = true;
+    } else {
+      out[id] = { connected: cookie?.configured === true, usage: cookie, relay: true, account: false };
+    }
   }
   // Gemini·Antigravity는 Cloudflare Secret(로그인 클라이언트 값)이 있어야 연결할 수 있어요.
   out.gemini.configured = gemini.isConfigured(env);
@@ -309,7 +322,7 @@ async function dispatchRelay(env, snap) {
   snap ??= await snapshot(env);
   const hidden = hiddenOf(snap);
   const wantCodex = snap.connected.codex && !hidden.has("codex");
-  const wantSecret = SECRET_SERVICES.some((id) => snap[`usage:${id}`]?.configured && !hidden.has(id));
+  const wantSecret = SECRET_SERVICES.some((id) => !snap.connected[id] && snap[`cookie:${id}`]?.configured && !hidden.has(id));
   if (!env.RELAY_SECRET || (!wantCodex && !wantSecret)) return null;
   const token = (env.GITHUB_TOKEN || "").trim();
   if (!token) return { started: false, reason: "no_token" };
@@ -358,8 +371,8 @@ async function refreshRelayIfStale(env, force = false, snap) {
   const hidden = hiddenOf(snap);
   const staleCodex = snap.connected.codex && !hidden.has("codex") && usesRelay(env, "codex") && age(xu) >= RELAY_MAX_AGE;
   const staleSecret = SECRET_SERVICES.some((id) => {
-    const u = snap[`usage:${id}`];
-    return u?.configured && !hidden.has(id) && age(u) >= RELAY_MAX_AGE;
+    const u = snap[`cookie:${id}`];
+    return !snap.connected[id] && u?.configured && !hidden.has(id) && age(u) >= RELAY_MAX_AGE;
   });
   if (force || staleCodex || staleSecret) return dispatchRelay(env, snap);
   return null;
@@ -419,9 +432,10 @@ async function widgetData(env, url) {
   for (const id of SERVICE_IDS) {
     services[id] = pick(all[id]);
     // 중계 서비스는 GitHub Actions가 조회 중인지와 중계 요청 결과도 알려줘요.
-    if (RELAY_SERVICES.includes(id)) {
-      services[id].refreshing = (relayRefreshing && all[id].connected) || pending(all[id]);
-      services[id].dispatch = id === "codex" || all[id].connected ? relayDispatch : null;
+    if (RELAY_SERVICES.includes(id) || SECRET_SERVICES.includes(id)) {
+      const viaRelay = RELAY_SERVICES.includes(id) || all[id].relay;
+      services[id].refreshing = viaRelay && ((relayRefreshing && all[id].connected) || pending(all[id]));
+      services[id].dispatch = viaRelay && (id === "codex" || all[id].connected) ? relayDispatch : null;
     }
   }
   return json({
@@ -455,14 +469,16 @@ async function relay(request, env, pathname) {
       entry = { ...usage, configured: true, ok: true, via: "relay", fetched_at: now() };
     } else if (body?.ok === false && typeof body.code === "string" && Object.hasOwn(errors, body.code)) {
       const configured = body.code !== "not_configured";
-      const previous = configured ? await stateGet(env, `usage:${id}`) : null;
+      const previous = configured ? await stateGet(env, `cookie:${id}`) : null;
       // 쿠키 삭제 시 이전 계정의 수치를 지워요. 오류 때는 마지막 성공값을 보존해요.
       entry = { ...(previous || {}), configured, ok: false, via: "relay", error: errors[body.code],
         needs_reconnect: body.code === "auth", error_at: now() };
       // 같은 오류가 이미 저장돼 있으면 중계 작업이 실행을 실패로 끝내지 않게 알려줘요. (실패 메일은 처음 한 번만)
       repeat = previous?.ok === false && previous.error === entry.error;
+      // Meta 계정으로 조회하고 있으면 쿠키 오류는 실패 메일을 보내지 않아요.
+      if (!repeat && (await tokenStore(env).read(id))) repeat = true;
     } else return json({ error: "잘못된 요청" }, 400);
-    await stateSet(env, `usage:${id}`, entry);
+    await stateSet(env, `cookie:${id}`, entry);
     const repo = request.headers.get("X-GitHub-Repository") || "";
     if (/^[\w.-]+\/[\w.-]+$/.test(repo) && repo !== (await env.KV.get("github:repo"))) await env.KV.put("github:repo", repo);
     return json({ ok: true, repeat });

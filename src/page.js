@@ -201,7 +201,8 @@ const BRAND_LOGOS = ${JSON.stringify(BRAND_LOGOS)};
 // 서비스 목록은 services.js 한 곳에서 와요. (이름·색·연결 방식)
 const SERVICE_LIST = ${JSON.stringify(SERVICE_LIST)};
 const PROVIDERS = Object.fromEntries(SERVICE_LIST.map((s) => [s.id, { ...s, logo: BRAND_LOGOS[s.id] }]));
-const RELAY_SERVICES = SERVICE_LIST.filter((s) => s.relay).map((s) => s.id);
+// GitHub Actions 결과를 기다릴 수 있는 서비스 (Codex, 쿠키로 조회하는 Muse)
+const RELAY_SERVICES = SERVICE_LIST.filter((s) => s.relay || s.cookie).map((s) => s.id);
 let state = null;
 
 async function api(path, opts = {}) {
@@ -381,7 +382,7 @@ async function finishPaste(name) {
   }
 }
 
-// ---- Codex·Grok 연결 (기기 코드 방식) ----
+// ---- Codex·Grok·Muse 연결 (기기 코드 방식) ----
 // 화면에 코드를 보여주고, 각 서비스의 로그인 페이지에서 승인하면 자동으로 연결돼요.
 
 const DEVICE = {
@@ -392,6 +393,11 @@ const DEVICE = {
   grok: {
     site: "Grok",
     steps: ["Grok 페이지를 열고 로그인하세요.", "화면의 코드가 아래 코드와 같은지 확인하고 개인 계정으로 승인하세요.", "승인이 끝나면 이 화면이 자동으로 바뀌어요."],
+  },
+  muse: {
+    site: "Meta",
+    steps: ["Meta 페이지를 열고 Muse에 쓰는 Meta 계정으로 로그인하세요.", "화면의 코드가 아래 코드와 같은지 확인하고 승인하세요.", "승인이 끝나면 이 화면이 자동으로 바뀌어요."],
+    note: "참고: Meta의 Muse Code(터미널용 Muse) 로그인을 빌려 쓰는 비공식 방식이라 Meta 약관 위반으로 볼 수 있어요. 로그인 토큰은 Cloudflare에만 저장되고, '연결 해제'를 누르면 지워져요.",
   },
 };
 
@@ -408,7 +414,8 @@ function devicePanel(name) {
     f.user_code ? el("div", { class: "code" }, f.user_code) : null,
     f.url ? el("a", { class: "primary", href: f.url, target: "_blank", rel: "noopener noreferrer" }, DEVICE[name].site + " 로그인 열기") : null,
     el("div", { class: f.error ? "err" : "note" }, f.error || f.status),
-    f.error ? el("button", { class: "secondary", onclick: () => startDevice(name) }, "다시 시도") : null);
+    f.error ? el("button", { class: "secondary", onclick: () => startDevice(name) }, "다시 시도") : null,
+    DEVICE[name].note ? el("span", { class: "note" }, DEVICE[name].note) : null);
 }
 
 function showDevice(name, r) {
@@ -456,7 +463,7 @@ async function pollDevice(name, f) {
   setTimeout(() => pollDevice(name, f), Math.max(3, f.interval || 5) * 1000);
 }
 
-// 탭이 다시 로드됐을 때, 승인을 기다리던 Grok 연결이 있으면 이어서 확인해요.
+// 탭이 다시 로드됐을 때, 승인을 기다리던 Grok·Muse 연결이 있으면 이어서 확인해요.
 async function resumeDevice(name) {
   let waiting = false;
   try { waiting = sessionStorage.getItem("device:" + name) === "1"; } catch (e) {}
@@ -486,6 +493,8 @@ function renderFoot(name, s) {
   if (u.fetched_at) meta.push("최근 갱신: " + ago(u.fetched_at));
   if (s.relay) meta.push("GitHub Actions로 갱신");
   const foot = el("div", { class: "foot" });
+  // Muse는 주간 한도와 따로 쓰는 추가 토큰(만료 없음)이 있어요. (쿠키 중계 값이 있을 때만)
+  if (u.topup_tokens > 0) foot.append(el("span", { class: "meta" }, "추가 토큰 " + tokenCount(u.topup_tokens) + " 남음"));
   if (meta.length) foot.append(el("span", { class: "meta" }, meta.join(" · ")));
 
   if (name === "codex") {
@@ -553,7 +562,8 @@ function renderCard(name) {
       el("h2", {}, meta.title),
       u && u.plan ? el("span", { class: "badge" }, u.plan) : null));
 
-  if (SECRET_INFO[name]) return renderSecretCard(name, card, s);
+  // Muse를 Meta 계정으로 연결하지 않았으면 예전 쿠키 방식 카드와 계정 연결 버튼을 보여줘요.
+  if (SECRET_INFO[name] && !s.account) return renderSecretCard(name, card, s);
 
   if (!s.connected && s.configured === false) {
     const hint = SETUP_HINT[name];
@@ -605,10 +615,16 @@ function renderSecretCard(name, card, s) {
   const info = SECRET_INFO[name];
   const u = s.usage;
   card.append(el("p", { class: "note" }, info.note));
+  // 쿠키 없이 Meta 계정으로 연결하는 방법 (권장)
+  card.append(el("div", { class: "status-row" },
+    el("span", { class: "status-text" }, s.connected ? "쿠키로 조회 중" : "연결 안 됨"),
+    connectButton(name, "Meta 계정으로 연결")));
+  const p = connectPanel(name);
+  if (p) card.append(p);
   if (s.connected && u && u.windows && u.windows.length) {
     card.append(el("div", { class: "windows" }, u.windows.map(renderWindow)));
-  } else {
-    card.append(el("p", { class: "empty" }, s.connected ? "아직 사용량이 없어요." : "연결 안 됨"));
+  } else if (s.connected) {
+    card.append(el("p", { class: "empty" }, "아직 사용량이 없어요."));
   }
   const foot = el("div", { class: "foot" });
   // Muse는 주간 한도와 따로 쓰는 추가 토큰(만료 없음)이 있어요.
@@ -623,8 +639,8 @@ function renderSecretCard(name, card, s) {
   if (stale) foot.append(stale);
   const waiting = relayWaitNote(name);
   if (waiting) foot.append(waiting);
-  if (!s.connected || (u && u.needs_reconnect)) {
-    foot.append(el("p", { class: "note" }, "GitHub의 " + info.secret + "를 등록·갱신한 뒤 'Codex·Muse 사용량 중계'를 실행하세요. 로그인 쿠키는 채팅에 보내지 마세요."));
+  if (s.connected && u && u.needs_reconnect) {
+    foot.append(el("p", { class: "note" }, "Meta 계정으로 연결하면 쿠키를 다시 등록하지 않아도 돼요. 쿠키를 계속 쓰려면 GitHub의 " + info.secret + "를 갱신하세요. 로그인 쿠키는 채팅에 보내지 마세요."));
   }
   foot.append(el("a", { class: "text-btn", href: info.docs, target: "_blank", rel: "noopener noreferrer" }, info.docsLabel));
   foot.append(el("a", { class: "text-btn", href: info.site, target: "_blank", rel: "noopener noreferrer" }, info.siteLabel));
@@ -885,7 +901,7 @@ setInterval(() => { if (!document.hidden && !anyPaste("busy") && !anyPaste("open
 // 위젯의 새로고침 아이콘은 /?refresh=1로 열려요. 바로 새로 조회하고 주소는 원래대로 돌려놔요.
 const fromWidget = new URLSearchParams(location.search).get("refresh") === "1";
 if (fromWidget) history.replaceState(null, "", "/");
-load(fromWidget).then(() => resumeDevice("grok"));
+load(fromWidget).then(() => { resumeDevice("grok"); resumeDevice("muse"); });
 `;
 
 const LOGIN_SCRIPT = `
