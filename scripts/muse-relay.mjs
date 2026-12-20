@@ -6,12 +6,17 @@
 // 모르는 배포면 로그인된 설정 화면의 공개 스크립트에서 다시 찾아요.
 import { pathToFileURL } from "node:url";
 import { readFileSync, writeFileSync, mkdirSync, appendFileSync } from "node:fs";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { ERROR_MESSAGES, MuseError, normalize, parseActionResponse, parseMuseCookies } from "../src/muse.js";
 
 const ORIGIN = "https://muse.ai";
 const UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
 const CACHE_DIR = ".muse-cache";
 const CACHE_FILE = CACHE_DIR + "/action.json";
+// Muse는 로그인 후 7일쯤 지나면 세션을 끝내요. 브라우저처럼 응답이 새로 준 로그인 쿠키를 받아 두고 다음 실행에 써요.
+// 새 쿠키는 MUSE_COOKIE에서 만든 키로 암호화해서 캐시에 둬요. (쿠키를 새로 등록하면 키가 바뀌어 예전 캐시는 버려져요)
+export const COOKIE_FILE = CACHE_DIR + "/cookie.json";
+const TOUCH_AFTER = 6 * 3600; // 저장한 쿠키가 이보다 오래되면 설정 화면을 한 번 열어 새 쿠키를 받아요.
 const ACTION_RE = /createServerReference\)\("([0-9a-f]{40,44})",[^;]{0,160}?"fetchSubscriptionAction"\)/;
 const CHUNK_RE = /\/_next\/static\/[A-Za-z0-9/_.-]+\.js/g;
 const NESTED_RE = /static\/immutable\/chunks\/[A-Za-z0-9_-]+\.js/g;
@@ -40,10 +45,62 @@ function failureHint(result) {
   return `keys=${keys}` + (code ? ` code=${code}` : "");
 }
 
-async function get(fetchImpl, path, cookie, accept = "text/html") {
+async function get(fetchImpl, path, cookie, accept = "text/html", jar = null) {
+  let res;
   try {
-    return await fetchImpl(ORIGIN + path, { headers: { ...(cookie ? { Cookie: cookie } : {}), Accept: accept, "User-Agent": UA }, redirect: "manual", signal: AbortSignal.timeout(20000) });
+    res = await fetchImpl(ORIGIN + path, { headers: { ...(cookie ? { Cookie: cookie } : {}), Accept: accept, "User-Agent": UA }, redirect: "manual", signal: AbortSignal.timeout(20000) });
   } catch { throw new MuseError("unavailable"); }
+  absorb(jar, res);
+  return res;
+}
+
+// ---- 응답이 새로 준 쿠키 ----
+// 성공한 응답(200)의 Set-Cookie만 받아요. 로그아웃 응답은 쿠키를 지우는 값을 주기 때문에 받지 않아요.
+function absorb(jar, res, now = Date.now() / 1000) {
+  if (!jar || res.status !== 200) return;
+  const list = typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : [];
+  for (const line of list) {
+    const [pair, ...attrs] = String(line).split(";");
+    const at = pair.indexOf("=");
+    if (at < 1) continue;
+    const name = pair.slice(0, at).trim(), value = pair.slice(at + 1).trim();
+    if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name) || !/^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]+$/.test(value) || value === "deleted") continue;
+    let gone = false;
+    for (const attr of attrs) {
+      const [k, ...rest] = attr.split("=");
+      const key = k.trim().toLowerCase(), v = rest.join("=").trim();
+      if (key === "max-age" && Number(v) <= 0) gone = true;
+      if (key === "expires" && Date.parse(v) <= now * 1000) gone = true;
+      if (key === "domain" && v.toLowerCase().replace(/^\./, "") !== "muse.ai") gone = true;
+    }
+    if (!gone) jar.set(name, value);
+  }
+}
+
+/** 쿠키 헤더에 새 값을 덮어써요. */
+export function mergeCookies(header, jar) {
+  const map = new Map(header.split(";").map((p) => p.trim()).filter(Boolean).map((p) => [p.slice(0, p.indexOf("=")), p.slice(p.indexOf("=") + 1)]));
+  for (const [name, value] of jar) map.set(name, value);
+  return [...map].map(([n, v]) => n + "=" + v).join("; ");
+}
+
+const cookieKey = (secret) => createHash("sha256").update("usage-check muse cookie cache v1\n").update(secret.trim()).digest();
+
+export function sealCookie(secret, header, at) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", cookieKey(secret), iv);
+  const ct = Buffer.concat([cipher.update(JSON.stringify({ header, at }), "utf8"), cipher.final()]);
+  return { v: 1, iv: iv.toString("base64"), tag: cipher.getAuthTag().toString("base64"), ct: ct.toString("base64") };
+}
+
+export function openCookie(secret, box) {
+  try {
+    if (box?.v !== 1) return null;
+    const decipher = createDecipheriv("aes-256-gcm", cookieKey(secret), Buffer.from(box.iv, "base64"));
+    decipher.setAuthTag(Buffer.from(box.tag, "base64"));
+    const value = JSON.parse(Buffer.concat([decipher.update(Buffer.from(box.ct, "base64")), decipher.final()]).toString("utf8"));
+    return typeof value?.header === "string" && Number.isFinite(value.at) ? value : null;
+  } catch { return null; }
 }
 
 async function deploymentIdOf(fetchImpl) {
@@ -54,8 +111,8 @@ async function deploymentIdOf(fetchImpl) {
 }
 
 // 설정 화면의 공개 스크립트를 따라가며 액션 ID를 찾아요. (동시에 여러 개씩 받아요)
-async function discoverActionId(fetchImpl, cookie) {
-  const res = await get(fetchImpl, "/settings", cookie);
+async function discoverActionId(fetchImpl, cookie, jar) {
+  const res = await get(fetchImpl, "/settings", cookie, "text/html", jar);
   if ([301, 302, 303, 307, 308, 401, 403].includes(res.status)) throw authError(`settings_${res.status}`);
   if (res.status === 429) throw new MuseError("rate_limit");
   if (res.status >= 500) throw new MuseError("unavailable");
@@ -79,7 +136,7 @@ async function discoverActionId(fetchImpl, cookie) {
   throw new MuseError("schema");
 }
 
-async function callAction(fetchImpl, cookie, actionId, deploymentId) {
+async function callAction(fetchImpl, cookie, actionId, deploymentId, jar) {
   let res;
   try {
     res = await fetchImpl(ORIGIN + "/settings", {
@@ -95,6 +152,7 @@ async function callAction(fetchImpl, cookie, actionId, deploymentId) {
       body: JSON.stringify([{ includeAgreement: false }]),
     });
   } catch { throw new MuseError("unavailable"); }
+  absorb(jar, res);
   // 배포가 바뀌어 액션 ID가 사라졌으면 다시 찾아요.
   if (res.headers.get("x-nextjs-action-not-found") === "1" || res.status === 404) return { stale: true };
   if ([301, 302, 303, 307, 308, 401].includes(res.status)) throw authError(`action_${res.status}`);
@@ -110,21 +168,56 @@ async function callAction(fetchImpl, cookie, actionId, deploymentId) {
   return { data: normalize(result) };
 }
 
-export async function fetchUsage(rawCookie, { fetchImpl = fetch, cache = readCache(), onCache = () => {} } = {}) {
+// jar: 응답이 새로 준 쿠키를 담을 Map. touch: 액션 ID를 알아도 설정 화면을 열어 새 쿠키를 받을지
+export async function fetchUsage(rawCookie, { fetchImpl = fetch, cache = readCache(), onCache = () => {}, jar = null, touch = false } = {}) {
   let cookie;
   try { cookie = parseMuseCookies(rawCookie); } catch { throw new MuseError("cookie_format"); }
   const deploymentId = await deploymentIdOf(fetchImpl);
   let actionId = cache && cache.deploymentId === deploymentId ? cache.actionId : null;
+  if (actionId && touch) {
+    const res = await get(fetchImpl, "/settings", cookie, "text/html", jar);
+    if ([301, 302, 303, 307, 308, 401, 403].includes(res.status)) throw authError(`settings_${res.status}`);
+    await res.body?.cancel();
+  }
   for (let attempt = 0; attempt < 2; attempt++) {
     if (!actionId) {
-      actionId = await discoverActionId(fetchImpl, cookie);
+      actionId = await discoverActionId(fetchImpl, cookie, jar);
       onCache({ deploymentId, actionId });
     }
-    const r = await callAction(fetchImpl, cookie, actionId, deploymentId);
+    const r = await callAction(fetchImpl, cookie, actionId, deploymentId, jar);
     if (!r.stale) return r.data;
     actionId = null;
   }
   throw new MuseError("schema");
+}
+
+function readCookieCache() { try { return JSON.parse(readFileSync(COOKIE_FILE, "utf8")); } catch { return null; } }
+function writeCookieCache(box) { try { mkdirSync(CACHE_DIR, { recursive: true }); writeFileSync(COOKIE_FILE, JSON.stringify(box), { mode: 0o600 }); return true; } catch { return false; } }
+
+/**
+ * 저장해 둔 새 쿠키 → (로그인 거부면) MUSE_COOKIE 순서로 조회해요.
+ * 성공하면 새로 받은 쿠키를 저장해요. 결과: { data, saved }
+ */
+export async function fetchWithSavedCookie(secret, { fetchImpl = fetch, cache = readCache(), onCache = () => {}, box = readCookieCache(), save = writeCookieCache, now = Math.floor(Date.now() / 1000) } = {}) {
+  const saved = box ? openCookie(secret, box) : null;
+  const tries = saved ? [saved, null] : [null];
+  let lastError;
+  for (const t of tries) {
+    const base = t ? t.header : parseMuseCookies(secret);
+    const jar = new Map();
+    const touch = !t || now - t.at >= TOUCH_AFTER;
+    try {
+      const data = await fetchUsage(base, { fetchImpl, cache, onCache, jar, touch });
+      const header = mergeCookies(base, jar);
+      // 쿠키가 바뀌었거나, 설정 화면을 열어 확인한 경우에만 새로 저장해요.
+      const stored = (header !== base || touch) && save(sealCookie(secret, header, now));
+      return { data, saved: !!stored };
+    } catch (err) {
+      lastError = err;
+      if (!(err instanceof MuseError) || err.code !== "auth") throw err;
+    }
+  }
+  throw lastError;
 }
 
 // 검사 전용 실행에서 쿠키 이름과 만료 시각만 보여줘요. (값은 보여주지 않아요)
@@ -154,21 +247,12 @@ export async function runRelay(env = process.env, { fetchImpl = fetch, log = con
     if (!cookie.trim()) { log("Muse가 설정되지 않아 건너뜀."); return finish(0); }
     log("Muse 쿠키 " + cookieSummary(cookie));
     try {
-      const data = await fetchUsage(cookie, { fetchImpl, onCache });
+      const { data } = await fetchWithSavedCookie(cookie, { fetchImpl, onCache, save: () => false });
       log("Muse 서버 조회 성공 (검사 전용: 대시보드 변경 없음)");
       log(`주간: ${Number(data.windows[0].used_percent.toFixed(2))}% 사용` + (data.plan ? ` · 플랜 ${data.plan}` : "") + (data.topup_tokens ? ` · 추가 토큰 ${data.topup_tokens}` : ""));
       return finish(0);
     } catch (err) {
       if (err?.reason) log(`Muse 로그인 확인 실패 (원인: ${err.reason})`);
-      // 임시 진단: 설정 화면이 어디로 보내는지와 새로 주는 쿠키 이름만 (값은 남기지 않아요)
-      try {
-        const r = await get(fetchImpl, "/settings", parseMuseCookies(cookie));
-        const loc = r.headers.get("location") || "";
-        let where = "";
-        try { if (loc) { const u = new URL(loc, ORIGIN); where = u.host + u.pathname; } } catch {}
-        const names = (r.headers.getSetCookie?.() || []).map((c) => c.split("=")[0]).filter((n) => /^[\w.-]{1,60}$/.test(n));
-        log(`진단: /settings HTTP ${r.status}${where ? " → " + where : ""} · 새 쿠키: ${names.join(", ") || "없음"}`);
-      } catch (e) { log("진단 실패"); }
       error(ERROR_MESSAGES[err instanceof MuseError ? err.code : "unavailable"]);
       return finish(1);
     }
@@ -191,7 +275,11 @@ export async function runRelay(env = process.env, { fetchImpl = fetch, log = con
   if (!cookie.trim()) {
     payload = { ok: false, code: "not_configured" };
   } else {
-    try { payload = { ok: true, data: await fetchUsage(cookie, { fetchImpl, onCache }) }; }
+    try {
+      const r = await fetchWithSavedCookie(cookie, { fetchImpl, onCache });
+      if (r.saved) cacheChanged = true;
+      payload = { ok: true, data: r.data };
+    }
     catch (err) {
       if (err?.reason) log(`Muse 로그인 확인 실패 (원인: ${err.reason})`);
       payload = { ok: false, code: err instanceof MuseError ? err.code : "unavailable" };

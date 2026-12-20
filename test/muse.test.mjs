@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { normalize, parseActionResponse, parseMuseCookies, validateUsage } from "../src/muse.js";
-import { fetchUsage, runRelay } from "../scripts/muse-relay.mjs";
+import { fetchUsage, fetchWithSavedCookie, mergeCookies, openCookie, runRelay, sealCookie } from "../scripts/muse-relay.mjs";
 
 // muse.ai 설정 화면의 서버 액션 응답과 같은 모양 (값은 가짜)
 const subscription = (over = {}) => ({
@@ -61,15 +61,19 @@ test("only muse.ai cookies are sent", () => {
 });
 
 // muse.ai를 흉내 내요. 액션 ID는 설정 화면 → 공개 스크립트 → 하위 스크립트 안에 있어요.
-function fakeMuse({ actionId = "a".repeat(42), deploymentId = "dpl_1", result = { success: true, subscription: subscription() }, settingsStatus = 200 } = {}) {
+function fakeMuse({ actionId = "a".repeat(42), deploymentId = "dpl_1", result = { success: true, subscription: subscription() }, settingsStatus = 200, setCookie = [], accept = () => true } = {}) {
   const calls = [];
   const fetchImpl = async (url, opts = {}) => {
     const u = new URL(url);
     calls.push({ url: u.pathname, method: opts.method || "GET", headers: opts.headers || {} });
+    const withCookies = (headers) => { const h = new Headers(headers); for (const c of setCookie) h.append("set-cookie", c); return h; };
+    if (u.pathname === "/settings" && !accept(opts.headers?.Cookie || "")) {
+      return new Response("", { status: 401, headers: { "set-cookie": "hatch_sess=; Max-Age=0; Path=/" } });
+    }
     assert.equal(u.hostname, "muse.ai", "requests go only to muse.ai");
     if (u.pathname === "/api/client-version") return Response.json({ deploymentId, gitHash: "x" });
     if (u.pathname === "/settings" && (opts.method || "GET") === "GET") {
-      return new Response('<script src="/_next/static/immutable/chunks/main.js"></script>', { status: settingsStatus, headers: { "content-type": "text/html" } });
+      return new Response('<script src="/_next/static/immutable/chunks/main.js"></script>', { status: settingsStatus, headers: withCookies({ "content-type": "text/html" }) });
     }
     if (u.pathname === "/_next/static/immutable/chunks/main.js") return new Response('import("static/immutable/chunks/settings.js")');
     if (u.pathname === "/_next/static/immutable/chunks/settings.js") {
@@ -79,7 +83,7 @@ function fakeMuse({ actionId = "a".repeat(42), deploymentId = "dpl_1", result = 
       if (opts.headers["Next-Action"] !== actionId) return new Response("", { status: 404, headers: { "x-nextjs-action-not-found": "1" } });
       assert.equal(opts.headers.Origin, "https://muse.ai");
       assert.equal(opts.headers["x-deployment-id"], deploymentId);
-      return new Response(rsc(result), { headers: { "content-type": "text/x-component" } });
+      return new Response(rsc(result), { headers: withCookies({ "content-type": "text/x-component" }) });
     }
     return new Response("not found", { status: 404 });
   };
@@ -122,6 +126,44 @@ test("logged-out cookies report auth; relay sends only normalized data and never
   assert.deepEqual(sent, [{ ok: true, data: { windows: [{ id: "weekly", label: "주간", used_percent: 37.5, resets_at: 1797724994 }], plan: "Power", topup_tokens: 3000000000 } }]);
   assert.equal(JSON.stringify(sent).includes("private"), false);
   assert.equal(logs.join().includes("private"), false);
+});
+
+test("refreshed login cookies are kept encrypted, reused and dropped when they stop working", async () => {
+  const secret = "hatch_sess=old; dpr=2";
+  // 응답이 새 로그인 쿠키를 주면 합쳐서 암호화해 저장해요. 지우는 값과 다른 도메인 쿠키는 버려요.
+  let box = null;
+  const muse = fakeMuse({ setCookie: ["hatch_sess=new; Path=/; Max-Age=604800; HttpOnly; Secure", "hatch_gw=; Max-Age=0", "x=1; Domain=evil.example"] });
+  const r = await fetchWithSavedCookie(secret, { fetchImpl: muse.fetchImpl, cache: null, onCache() {}, box: null, save: (b) => { box = b; return true; }, now: 1000 });
+  assert.equal(r.data.windows[0].used_percent, 37.5);
+  assert.equal(r.saved, true);
+  assert.equal(JSON.stringify(box).includes("new"), false, "the saved cookie is encrypted");
+  assert.deepEqual(openCookie(secret, box), { header: "hatch_sess=new; dpr=2", at: 1000 });
+  assert.equal(openCookie("hatch_sess=other", box), null, "a newly registered cookie ignores the old cache");
+
+  // 저장한 쿠키를 먼저 써요. 6시간 안이고 쿠키가 그대로면 다시 저장하지 않아요.
+  const cache = { deploymentId: "dpl_1", actionId: "a".repeat(42) };
+  const reuse = fakeMuse({ accept: (c) => c === "hatch_sess=new; dpr=2" });
+  const again = await fetchWithSavedCookie(secret, { fetchImpl: reuse.fetchImpl, cache, onCache() {}, box, save: () => assert.fail("nothing to save"), now: 2000 });
+  assert.equal(again.saved, false);
+  assert.equal(reuse.calls.some((c) => c.url === "/settings" && c.method === "GET"), false, "a recent cookie skips the settings page");
+  // 6시간이 지나면 설정 화면을 한 번 열어 새 쿠키를 받고 시각을 새로 적어요.
+  let touched = null;
+  const later = fakeMuse({ accept: (c) => c.startsWith("hatch_sess=new") });
+  await fetchWithSavedCookie(secret, { fetchImpl: later.fetchImpl, cache, onCache() {}, box, save: (b) => { touched = b; return true; }, now: 1000 + 6 * 3600 });
+  assert.equal(later.calls.filter((c) => c.url === "/settings" && c.method === "GET").length, 1);
+  assert.equal(openCookie(secret, touched).at, 1000 + 6 * 3600);
+
+  // 저장한 쿠키가 거부되면 등록한 쿠키로 다시 시도해요.
+  let rebox = null;
+  const expired = fakeMuse({ accept: (c) => c.includes("hatch_sess=old") });
+  const back = await fetchWithSavedCookie(secret, { fetchImpl: expired.fetchImpl, cache: null, onCache() {}, box, save: (b) => { rebox = b; return true; }, now: 3000 });
+  assert.equal(back.saved, true);
+  assert.equal(openCookie(secret, rebox).header, "hatch_sess=old; dpr=2");
+
+  // 둘 다 거부되면 로그인 오류예요.
+  await assert.rejects(fetchWithSavedCookie(secret, { fetchImpl: fakeMuse({ accept: () => false }).fetchImpl, cache: null, onCache() {}, box, save: () => true, now: 4000 }), isCode("auth"));
+  assert.equal(mergeCookies("a=1; b=2", new Map([["b", "3"], ["c", "4"]])), "a=1; b=3; c=4");
+  assert.equal(openCookie(secret, { ...sealCookie(secret, "a=1", 1), tag: "AAAAAAAAAAAAAAAAAAAAAA==" }), null);
 });
 
 // ---- Worker ----
