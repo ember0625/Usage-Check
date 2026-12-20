@@ -13,14 +13,13 @@ const REFRESH = "scriptable:///run/" + encodeURIComponent(Script.name()) + "?ref
 // 새로고침 버튼으로 실행됐는지 (앱 안에서 실행될 때만 true)
 const MANUAL = !config.runsInWidget && args.queryParameters && args.queryParameters.refresh === "1";
 
-// 대시보드와 같은 어두운 배경. 사용량 색과 바탕은 iOS 배터리 위젯과 같은 시스템 색(다크 모드).
+// 대시보드 카드와 같은 어두운 배경. 사용량 색과 바탕은 iOS 배터리 위젯과 같은 시스템 색(다크 모드).
 const C = {
-  bg: new Color("#1B1D20"),      // 위젯·대시보드 배경
-  text: new Color("#F2F3F5"),    // 제목
-  label: new Color("#E2E4E8"),   // 항목 이름 (5시간, 주간)
-  muted: new Color("#AFB3BC"),   // 남은 시간, 시각
-  track: new Color("#3A3A3C"),   // 막대·링 바탕 (systemGray4: 배경이 배터리 위젯보다 밝아서 한 단계 밝게)
-  shade: new Color("#48484A"),   // 초기화 주기 중 지난 시간만큼 밝게 칠한 바탕 (systemGray3)
+  bg: new Color("#1C1C1E"),      // 위젯·대시보드 배경
+  text: new Color("#FFFFFF"),    // 제목
+  label: new Color("#9C9CA3"),   // 항목 이름 (5시간, 주간)
+  muted: new Color("#9C9CA3"),   // 남은 시간, 시각
+  track: new Color("#3A3A3C"),   // 막대·링 바탕 (systemGray4)
   ok: new Color("#30D158"),      // systemGreen
   warn: new Color("#FFD60A"),    // systemYellow
   bad: new Color("#FF453A"),     // systemRed
@@ -47,8 +46,8 @@ function visibleServices(data) {
 // 중간·큰 위젯은 서비스마다 한 줄 (로고·이름 | 5시간 | 주간). 작은 위젯은 2×2 링이에요.
 const SIZES = {
   small: { name: 12, label: 10, pad: 12, gap: 10 },
-  medium: { name: 11, label: 8.5, pct: 11, bar: 3, timer: 7, icon: 14, padX: 14, padTop: 9, padBottom: 7, colGap: 12, barGap: 1, footer: 8, nameRatio: 0.27 },
-  large: { name: 14, label: 12, pct: 18, bar: 5, timer: 10, icon: 20, padX: 16, padTop: 16, padBottom: 13, colGap: 14, barGap: 3, footer: 10, nameRatio: 0.3 },
+  medium: { name: 13, label: 11, pct: 14, bar: 5, timer: 11, icon: 17, padX: 16, padTop: 12, padBottom: 12, colGap: 16, barGap: 1, head: 5, lead: 10, nameRatio: 0.31 },
+  large: { name: 16, label: 13, pct: 22, bar: 6, timer: 12, icon: 23, padX: 18, padTop: 17, padBottom: 16, colGap: 18, barGap: 2, head: 9, lead: 12, nameRatio: 0.35, stacked: true },
 };
 
 // 로고를 스크립트에 함께 넣어서 네트워크나 이미지 캐시 없이 표시해요.
@@ -62,7 +61,7 @@ function gridSize(family) {
   try { const size = Device.screenSize(); screen = Math.min(size.width, size.height); } catch (e) {}
   // Scriptable의 iPhone 위젯 크기(pt). iPad/알 수 없는 기기는 보수적인 크기를 사용해요.
   const sizes = screen <= 320 ? [292, 141, 311] : screen <= 375 ? [329, 155, 345]
-    : screen <= 393 ? [338, 158, 354] : screen <= 414 ? [360, 169, 379] : [364, 170, 382];
+    : screen <= 393 ? [338, 158, 354] : screen <= 402 ? [349, 169, 365] : screen <= 414 ? [360, 169, 379] : [364, 170, 382];
   return { width: sizes[0], height: family === "large" ? sizes[2] : sizes[1] };
 }
 
@@ -110,7 +109,7 @@ function period(label) {
   return m ? Number(m[1]) * { 일: 86400, 시간: 3600, 분: 60 }[m[2]] : null;
 }
 
-// 이번 초기화 주기에서 지난 시간의 비율. 리셋 시각이나 사용량이 없으면 음영은 비워 둬요.
+// 이번 초기화 주기에서 지난 시간의 비율. 리셋 시각이나 사용량이 없으면 0이에요 (세로선을 안 그려요).
 function elapsedFraction(w) {
   const len = period(w && w.label);
   if (!len || !w.resets_at || !Number.isFinite(w.used_percent)) return 0;
@@ -118,29 +117,34 @@ function elapsedFraction(w) {
   return left > 0 ? Math.max(0, Math.min(1, 1 - left / len)) : 0;
 }
 
-// 막대를 그림으로 그려요. 위젯의 칸(stack)은 겹칠 수 없어서, 지난 시간 음영 위에 사용량을 덮으려면 직접 그려야 해요.
-function barImage(width, height, p, color, elapsed, minFill) {
-  const dc = new DrawContext();
-  dc.size = new Size(width, height);
+// 막대를 그림으로 그려요. 위젯의 칸(stack)은 겹칠 수 없어서, 사용량 위에 지금 시각 표시를 얹으려면 직접 그려야 해요.
+// 막대 위 흰 세로선이 지금 시각이에요. 선 둘레를 배경색으로 띄워서 막대 색과 섞이지 않게 해요.
+function barImage(width, height, p, color, elapsed) {
+  const H = height + 4, dc = new DrawContext();
+  dc.size = new Size(width, H);
   dc.opaque = false;
   dc.respectScreenScale = true;
-  const r = height / 2;
-  const fill = (w, c) => {
+  const box = (x, y, w, h, c) => {
     const path = new Path();
-    path.addRoundedRect(new Rect(0, 0, w, height), r, r);
+    path.addRoundedRect(new Rect(x, y, w, h), Math.min(w, h) / 2, Math.min(w, h) / 2);
     dc.addPath(path);
     dc.setFillColor(c);
     dc.fillPath();
   };
-  fill(width, C.track);
-  if (elapsed > 0) fill(Math.max(height, width * elapsed), C.shade);
-  if (p > 0) fill(Math.max(minFill, (width * p) / 100), color);
+  box(0, 2, width, height, C.track);
+  if (p > 0) box(0, 2, Math.max(height, (width * p) / 100), height, color);
+  if (elapsed > 0) {
+    const x = Math.max(1, Math.min(width - 3, width * elapsed - 1));
+    dc.setFillColor(C.bg);
+    dc.fillRect(new Rect(x - 1.5, 0, 5, H));
+    box(x, 0, 2, H, C.text);
+  }
   return dc.getImage();
 }
 
-function addBar(parent, width, height, p, color, w, minFill) {
-  const img = parent.addImage(barImage(width, height, p, color, elapsedFraction(w), minFill));
-  img.imageSize = new Size(width, height);
+function addBar(parent, width, height, p, color, w) {
+  const img = parent.addImage(barImage(width, height, p, color, elapsedFraction(w)));
+  img.imageSize = new Size(width, height + 4);
 }
 
 function addText(parent, text, font, color) {
@@ -254,28 +258,52 @@ function addLine(parent, text, font, color, width) {
   return t;
 }
 
-// 한도 한 칸: 이름·퍼센트 / 막대 / 초기화까지 남은 시간
-function addUsageColumn(parent, label, w, p, S, width) {
+// 한도 한 칸: 퍼센트 / 막대 / 초기화까지 남은 시간. 중간 위젯은 남은 시간을 퍼센트 옆에 둬요.
+function addUsageColumn(parent, limit, w, p, S, width) {
   const col = parent.addStack();
   col.layoutVertically();
   col.size = new Size(width, 0);
-  // Grok의 5시간 칸은 비워 둬서, 주간 칸이 다른 줄과 같은 위치에 오게 해요.
-  if (!label) return;
+  if (!limit) { addLine(col, "한도 없음", Font.systemFont(S.timer), C.muted, width); return; }
+  const value = w && Number.isFinite(w.used_percent) ? Math.max(0, Math.min(100, w.used_percent)) : null;
+  const caption = !p?.connected ? "연결 안 됨" : !w ? "제공 안 됨" : remain(w.resets_at) || "정보 없음";
   const top = col.addStack();
   top.layoutHorizontally();
   top.bottomAlignContent();
   top.size = new Size(width, 0);
-  addText(top, label, Font.mediumSystemFont(S.label), C.label);
+  addText(top, value === null ? "—" : String(Math.round(value)), Font.boldSystemFont(S.pct), C.text);
+  if (value !== null) addText(top, "%", Font.semiboldSystemFont(Math.max(11, Math.round(S.pct * 0.68))), C.text);
   top.addSpacer();
-  const value = w && Number.isFinite(w.used_percent) ? Math.max(0, Math.min(100, w.used_percent)) : null;
-  const color = value === null ? C.muted : levelColor(value);
-  addText(top, value === null ? "—" : String(Math.round(value)), Font.semiboldSystemFont(S.pct), color);
-  if (value !== null) addText(top, "%", Font.mediumSystemFont(S.label), color);
+  if (!S.stacked) addText(top, caption, Font.systemFont(S.timer), C.muted).minimumScaleFactor = 0.8;
   col.addSpacer(S.barGap);
-  addBar(col, width, S.bar, value || 0, color, w, S.bar);
-  col.addSpacer(S.barGap);
-  const caption = !p?.connected ? "연결 안 됨" : !w ? "제공 안 됨" : remain(w.resets_at) || "초기화 정보 없음";
-  addLine(col, caption, Font.systemFont(S.timer), C.muted, width).minimumScaleFactor = 0.8;
+  addBar(col, width, S.bar, value || 0, value === null ? C.muted : levelColor(value), w);
+  if (S.stacked) {
+    col.addSpacer(S.barGap);
+    addLine(col, caption + (w && w.resets_at && p?.connected ? " 후" : ""), Font.systemFont(S.timer), C.muted, width).minimumScaleFactor = 0.8;
+  }
+}
+
+// 맨 위 한 줄: 갱신 시각 | 5시간 | 주간 ↻. 칸 이름은 줄마다 반복하지 않고 여기에만 있어요.
+function addColumnHeads(parent, S, width, updated) {
+  const g = columns(S, width), row = parent.addStack();
+  row.layoutHorizontally();
+  row.centerAlignContent();
+  row.size = new Size(width, 0);
+  addLine(row, updated, Font.systemFont(S.label), C.muted, g.name).minimumScaleFactor = 0.8;
+  row.addSpacer(g.lead);
+  addLine(row, "5시간", Font.semiboldSystemFont(S.label), C.muted, g.col);
+  row.addSpacer(S.colGap);
+  const last = row.addStack();
+  last.layoutHorizontally();
+  last.centerAlignContent();
+  last.size = new Size(g.col, 0);
+  addText(last, "주간", Font.semiboldSystemFont(S.label), C.muted);
+  last.addSpacer();
+  addRefreshIcon(last, S, true);
+}
+
+function columns(S, width) {
+  const name = Math.round(width * S.nameRatio);
+  return { name, lead: S.lead, col: Math.floor((width - name - S.lead - S.colGap) / 2) };
 }
 
 // 서비스 한 줄: 로고·이름 | 5시간 | 주간
@@ -285,17 +313,15 @@ function addProviderRow(parent, id, title, icon, p, S, width) {
   row.layoutHorizontally();
   row.centerAlignContent();
   row.size = new Size(width, 0);
-  const nameWidth = Math.round(width * S.nameRatio);
-  const lead = Math.round(S.colGap / 2);
-  const colWidth = Math.floor((width - nameWidth - lead - S.colGap) / 2);
+  const { name: nameWidth, lead, col: colWidth } = columns(S, width);
   const head = row.addStack();
   head.layoutHorizontally();
   head.centerAlignContent();
   head.size = new Size(nameWidth, 0);
   const img = head.addImage(icon);
   img.imageSize = new Size(S.icon, S.icon);
-  head.addSpacer(Math.round(S.icon * 0.4));
-  const name = addText(head, title, Font.boldSystemFont(S.name), C.text);
+  head.addSpacer(Math.round(S.icon * 0.35));
+  const name = addText(head, title, Font.semiboldSystemFont(S.name), C.text);
   // "Antigravity"처럼 긴 이름은 이름 칸에 맞게 줄여요.
   name.minimumScaleFactor = 0.7;
   const stale = p?.fetched_at && Date.now() / 1000 - p.fetched_at > 2700;
@@ -310,7 +336,7 @@ function addProviderRow(parent, id, title, icon, p, S, width) {
   row.addSpacer(lead);
   const windows = p?.connected ? p.windows || [] : [];
   const pick = (label) => pickWindow(windows, label, group);
-  // 주간 한도만 있는 서비스(Grok)는 5시간 칸을 비워 둬요.
+  // 주간 한도만 있는 서비스(Grok)는 5시간 칸에 "한도 없음"만 보여줘요.
   const weeklyOnly = WEEKLY_ONLY.includes(id);
   addUsageColumn(row, weeklyOnly ? null : "5시간", weeklyOnly ? null : pick("5시간"), p, S, colWidth);
   row.addSpacer(S.colGap);
@@ -343,9 +369,9 @@ function addRefreshIcon(parent, S, tappable) {
   // 작은 위젯은 iOS 제약으로 부분 터치가 안 돼서 위젯 전체가 새로고침 링크예요.
   if (tappable) btn.url = REFRESH;
   const sym = SFSymbol.named("arrow.clockwise");
-  sym.applyFont(Font.semiboldSystemFont(S.name));
+  sym.applyFont(Font.semiboldSystemFont(S.label + 1));
   const img = btn.addImage(sym.image);
-  img.imageSize = new Size(S.name, S.name);
+  img.imageSize = new Size(S.label + 1, S.label + 1);
   img.tintColor = C.muted;
 }
 
@@ -475,8 +501,13 @@ if (MANUAL) {
   // 작은·중간 위젯은 4개, 큰 위젯은 5개까지. 작은 위젯은 1~4번이 왼쪽 위 → 오른쪽 위 → 왼쪽 아래 → 오른쪽 아래 자리예요.
   const names = visibleServices(data).slice(0, family === "large" ? 5 : 4);
   const S = { ...(SIZES[family] || SIZES.medium) };
-  if (family !== "small" && family !== "large" && gridSize(family).width <= 292) {
-    Object.assign(S, { padX: 11, name: 9.5, label: 8, pct: 10, icon: 12, timer: 7, colGap: 9 });
+  // 화면이 작은 아이폰은 위젯도 작아서 글자와 여백을 줄여요.
+  const compact = family === "small" ? 999 : gridSize(family).width;
+  if (compact <= 292) {
+    Object.assign(S, family === "large" ? { padX: 14, padTop: 12, padBottom: 10, name: 14, label: 11, pct: 18, bar: 5, timer: 11, icon: 18, colGap: 12, head: 5, lead: 8 }
+      : { padX: 12, padTop: 10, padBottom: 10, name: 11, label: 10, pct: 12, bar: 4, timer: 10, icon: 14, colGap: 10, head: 3, lead: 6 });
+  } else if (compact <= 329) {
+    Object.assign(S, family === "large" ? { padTop: 12, padBottom: 11, head: 6 } : { padTop: 10, padBottom: 10, head: 4 });
   }
   const widget = new ListWidget();
   const updated = lastUpdated(data, names);
@@ -517,12 +548,12 @@ if (MANUAL) {
     const size = gridSize(family);
     widget.setPadding(S.padTop, S.padX, S.padBottom, S.padX);
     const width = size.width - S.padX * 2;
+    addColumnHeads(widget, S, width, updated.replace(/^최근 갱신 (.+)$/, "$1 갱신"));
+    widget.addSpacer(S.head);
     names.forEach((name, i) => {
       if (i) widget.addSpacer();
       addProviderRow(widget, name, TITLES[name], icons[name], data[name], S, width);
     });
-    widget.addSpacer();
-    addFooter(widget, S, updated);
   }
 
   if (config.runsInWidget) Script.setWidget(widget);
