@@ -1,13 +1,12 @@
 // Codex (ChatGPT 구독) 한도 조회.
 // Codex CLI의 기기 코드 로그인과 /backend-api/wham/usage 엔드포인트를 그대로 사용합니다(비공식).
 import { tokenStore } from "./tokens.js";
-import { AuthExpiredError, decodeJwt, getJson, putJson, readError, request, toEpochSeconds } from "./util.js";
+import { AuthExpiredError, decodeJwt, readError, request, toEpochSeconds } from "./util.js";
 
 const CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
 const ISSUER = "https://auth.openai.com";
 const VERIFY_URL = `${ISSUER}/codex/device`;
 const USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
-const PENDING_KEY = "codex:pending";
 
 export async function startLogin(env) {
   const res = await request(`${ISSUER}/api/accounts/deviceauth/usercode`, {
@@ -22,13 +21,14 @@ export async function startLogin(env) {
     user_code: data.user_code || data.usercode,
     interval: Number(data.interval) || 5,
   };
-  await putJson(env.KV, PENDING_KEY, pending, { expirationTtl: 900 });
+  await tokenStore(env).setPending("codex", pending);
   return { url: VERIFY_URL, user_code: pending.user_code, interval: pending.interval };
 }
 
 /** 한 번 확인합니다. 아직 승인 전이면 { pending: true }. */
 export async function pollLogin(env) {
-  const pending = await getJson(env.KV, PENDING_KEY);
+  const store = tokenStore(env);
+  const pending = await store.getPending("codex");
   if (!pending) throw new Error("로그인 시간이 지났어요. 다시 시작해 주세요.");
   const res = await request(`${ISSUER}/api/accounts/deviceauth/token`, {
     method: "POST",
@@ -51,8 +51,8 @@ export async function pollLogin(env) {
     }),
   });
   if (!tokenRes.ok) throw new Error(`토큰 교환 실패: ${await readError(tokenRes)}`);
-  await tokenStore(env).put("codex", tokensFromResponse(await tokenRes.json()));
-  await env.KV.delete(PENDING_KEY);
+  await store.put("codex", tokensFromResponse(await tokenRes.json()));
+  await store.clearPending("codex");
   return { pending: false };
 }
 
@@ -162,9 +162,10 @@ export function normalize(raw) {
     if (b) windows.push(b);
   };
   push(raw?.rate_limit, "codex", "");
-  for (const extra of raw?.additional_rate_limits || []) {
-    const name = extra.limit_name || extra.metered_feature || extra.limit_id || "추가";
-    push(extra.rate_limit, name, `${name} · `);
+  const extras = raw?.additional_rate_limits;
+  for (const extra of Array.isArray(extras) ? extras : []) {
+    const name = extra?.limit_name || extra?.metered_feature || extra?.limit_id || "추가";
+    push(extra?.rate_limit, name, `${name} · `);
   }
   return { windows, plan: raw?.plan_type || null, raw };
 }

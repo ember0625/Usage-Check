@@ -259,7 +259,7 @@ function tickResets() {
 // ---- 화면 상태 ----
 // 다시 그려도 입력값·열림 상태가 유지되도록 여기에 보관해요.
 // sheet: 열려 있는 시트 (null, 서비스 이름, "services", "widget")
-const ui = { sheet: null, opener: null, raw: {}, confirm: null, refreshing: false, servicesMsg: "" };
+const ui = { sheet: null, opener: null, raw: {}, confirm: null, refreshing: false, servicesMsg: "", loadError: "" };
 const SERVICES = SERVICE_LIST.map((s) => s.id);
 const flows = { paste: {}, device: {} };
 
@@ -331,7 +331,6 @@ async function finishPaste(name) {
     f.draft = "";
     f.busy = false;
     setPasteOpen(name, false);
-    await new Promise((r) => setTimeout(r, 1500));
     await load(false);
   } catch (e) {
     f.busy = false;
@@ -404,14 +403,16 @@ async function pollDevice(name, f) {
     else if (!p.pending) {
       delete flows.device[name];
       rememberDevice(name, false);
-      await new Promise((r) => setTimeout(r, 1500));
       await load(false);
       return;
     } else {
       if (p.interval) f.interval = p.interval;
       if (f.status !== "승인을 기다리는 중…") { f.status = "승인을 기다리는 중…"; render(); }
     }
-  } catch (e) { f.error = e.message; render(); return; }
+  } catch (e) {
+    // 승인하러 다른 앱에 간 사이 연결이 잠깐 끊긴 것(TypeError)이면 계속 확인해요.
+    if (!(e instanceof TypeError)) { f.error = e.message; render(); return; }
+  }
   setTimeout(() => pollDevice(name, f), Math.max(3, f.interval || 5) * 1000);
 }
 
@@ -585,7 +586,7 @@ function renderCard(name) {
 // Muse 인증은 GitHub Secret에서만 관리해요. 화면에는 쿠키 입력란을 만들지 않아요.
 const SECRET_INFO = {
   muse: {
-    note: "Muse 앱 · 주간 한도", secret: "MUSE_COOKIE",
+    secret: "MUSE_COOKIE",
     docs: "https://github.com/ember0625/Usage-Check/blob/main/docs/muse-setup.md", docsLabel: "Muse 연결·해제 방법",
     site: "https://muse.ai/settings", siteLabel: "muse.ai에서 사용량 확인",
   },
@@ -598,7 +599,6 @@ function tokenCount(n) {
   if (n >= 1e4) return short(n / 1e4, "만");
   return n.toLocaleString("ko-KR");
 }
-
 
 // ---- 보여줄 서비스 ----
 // 구독을 잠시 쉬는 서비스는 꺼 두면 대시보드와 위젯에서 숨고, 자동 조회도 하지 않아요.
@@ -631,17 +631,21 @@ function renderServicesSheet() {
   el("p", { class: ui.servicesMsg ? "err foot-note" : "foot-note", style: "margin-bottom:0" }, ui.servicesMsg || "번호는 대시보드와 위젯에 나오는 순서예요. 작은·중간 위젯은 4번까지, 큰 위젯은 5번까지 보여줘요. 끄면 자동 조회도 멈추고 연결은 유지돼요.")];
 }
 
+// 연달아 누르면 하나씩 순서대로 저장해요. 앞선 저장의 응답이 나중에 누른 결과를 되돌리지 않게, 마지막 것만 화면에 반영해요.
+let saving = Promise.resolve();
+const lastSave = {};
 
-async function saveSettings(change, undo) {
+async function saveSettings(key, value, undo) {
   ui.servicesMsg = "";
   render();
+  const job = lastSave[key] = saving.then(() => api("/api/settings", { method: "POST", body: JSON.stringify({ [key]: value }) }));
+  saving = job.catch(() => {});
   try {
-    const saved = await api("/api/settings", { method: "POST", body: JSON.stringify(change) });
-    if (saved.hidden) state.hidden = saved.hidden;
-    if (saved.order) state.order = saved.order;
+    const saved = await job;
+    if (lastSave[key] === job) state[key] = saved[key];
     return true;
   } catch (e) {
-    undo();
+    if (lastSave[key] === job) undo();
     ui.servicesMsg = "저장하지 못했어요: " + e.message;
     render();
     return false;
@@ -660,7 +664,7 @@ async function setHidden(name, hide, input) {
   const next = SERVICES.filter((n) => (n === name ? hide : before.includes(n)));
   state.hidden = next;
   // 다시 켠 서비스는 오래된 값일 수 있어서 새로 받아와요.
-  if (await saveSettings({ hidden: next }, () => { state.hidden = before; }) && !hide) load(true);
+  if (await saveSettings("hidden", next, () => { state.hidden = before; }) && !hide) load(true);
 }
 
 async function moveService(name, step) {
@@ -670,7 +674,7 @@ async function moveService(name, step) {
   const next = before.slice();
   [next[i], next[j]] = [next[j], next[i]];
   state.order = next;
-  await saveSettings({ order: next }, () => { state.order = before; });
+  await saveSettings("order", next, () => { state.order = before; });
 }
 
 // ---- iOS 위젯 ----
@@ -713,7 +717,13 @@ async function copyWidget(msg) {
 
 async function rotateWidgetKey(msg) {
   if (!confirm("위젯 키를 새로 만들까요? 기존 위젯은 스크립트를 다시 복사해야 동작해요.")) return;
-  await api("/api/widget/key", { method: "POST", body: JSON.stringify({ rotate: true }) });
+  try {
+    await api("/api/widget/key", { method: "POST", body: JSON.stringify({ rotate: true }) });
+  } catch (e) {
+    msg.className = "err";
+    msg.textContent = "키를 바꾸지 못했어요: " + e.message;
+    return;
+  }
   msg.className = "note";
   msg.textContent = "새 키를 만들었어요. '위젯 스크립트 복사'를 다시 눌러 Scriptable에 붙여넣으세요.";
 }
@@ -735,7 +745,7 @@ function render() {
   const wasTyping = active && active.tagName === "TEXTAREA" && !active.readOnly;
   const shown = shownServices();
   const times = shown.map((n) => state[n] && state[n].usage && state[n].usage.fetched_at).filter(Boolean);
-  $("#updated").textContent = times.length ? ago(Math.min(...times)) + " 갱신" : "";
+  $("#updated").textContent = [times.length ? ago(Math.min(...times)) + " 갱신" : "", ui.loadError].filter(Boolean).join(" · ");
   $("#cards").replaceChildren(...(shown.length ? shown.map(renderCard) : [el("section", { class: "card" }, el("p", { class: "empty", style: "padding:1rem" }, "보여줄 서비스가 없어요. 아래 '표시할 서비스'에서 켜 주세요."))]));
   $("#settings").replaceChildren(
     linkRow("표시할 서비스", (SERVICES.length - (state.hidden || []).length) + "/" + SERVICES.length, () => openSheet("services")),
@@ -747,34 +757,39 @@ function render() {
 
 // 두 서비스의 완료 시점은 다를 수 있어 각각 새 결과를 기다려요.
 const relayWait = {};
-let loading = false;
+let loading = false, queued = null;
 
 async function load(refresh) {
-  if (loading) return;
-  loading = true;
   if (refresh) { ui.refreshing = true; renderRefresh(); }
+  // 조회 중에 또 부르면 끝난 뒤 한 번 더 조회해요. (누른 새로고침이 무시되지 않게)
+  if (loading) { queued = { refresh: refresh || !!(queued && queued.refresh) }; return; }
+  loading = true;
   try {
     state = await api("/api/usage" + (refresh ? "?refresh=1" : ""));
+    ui.loadError = "";
     for (const name of RELAY_SERVICES) {
       const p = state[name];
       const d = p && p.dispatch;
       if (!p || !p.connected) { delete relayWait[name]; continue; }
       if (d && d.started) relayWait[name] = { since: d.at, until: Date.now() + 150000 };
       else if (d && d.reason === "recent" && d.at > (relayWait[name]?.since || 0)) relayWait[name] = { since: d.at, until: Date.now() + 90000 };
-      else if (d && d.reason === "error") relayWait[name] = { error: d.error };
+      else if (d && d.reason === "error") relayWait[name] = { error: d.error, since: state.now };
     }
   } catch (e) {
-    $("#cards").replaceChildren(el("div", { class: "card err" }, e.message));
-    ui.refreshing = false;
-    renderRefresh();
-    loading = false;
-    return;
+    // 이미 보여주던 값이 있으면 그대로 두고, 못 불러왔다는 것만 알려줘요.
+    ui.loadError = "최신 값을 불러오지 못했어요 (" + e.message + ")";
+    if (!state) $("#cards").replaceChildren(el("section", { class: "card" }, el("p", { class: "err" }, "사용량을 불러오지 못했어요 (" + e.message + ")")));
   } finally {
     loading = false;
     if (refresh) ui.refreshing = false;
   }
   scheduleRelayCheck();
   render();
+  if (queued) {
+    const next = queued;
+    queued = null;
+    await load(next.refresh);
+  }
 }
 
 function scheduleRelayCheck() {
@@ -805,7 +820,8 @@ async function disconnect(name) {
   ui.raw[name] = false;
   delete flows.device[name];
   rememberDevice(name, false);
-  await api("/api/" + name + "/disconnect", { method: "POST", body: "{}" });
+  try { await api("/api/" + name + "/disconnect", { method: "POST", body: "{}" }); }
+  catch (e) { alert("연결을 해제하지 못했어요: " + e.message); }
   load(false);
 }
 
@@ -838,8 +854,9 @@ document.querySelector("#login").addEventListener("submit", async (e) => {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ password: document.querySelector("#pw").value }),
-  });
-  if (res.ok) location.reload();
+  }).catch(() => null);
+  if (!res) err.textContent = "연결하지 못했어요. 인터넷 연결을 확인해 주세요.";
+  else if (res.ok) location.reload();
   else err.textContent = (await res.json().catch(() => ({}))).error || "로그인 실패";
 });
 `;

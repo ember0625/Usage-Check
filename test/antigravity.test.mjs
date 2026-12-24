@@ -109,6 +109,9 @@ test("login link, code exchange and usage work end to end", async () => {
   const ok = await post("/api/antigravity/finish", { code: `https://antigravity.google/oauth-callback?code=4%2F0Good&state=${state}` });
   assert.equal(ok.status, 200);
   assert.equal((await store.read("antigravity")).refresh_token, "rt1");
+  assert.equal((await usage(false)).usage.ok, true, "the first usage is ready as soon as the login finishes");
+  // 끝난 로그인 요청은 다시 쓸 수 없어요.
+  assert.match((await (await post("/api/antigravity/finish", { code: "4/0Good" })).json()).error, /로그인 시간이 지났어요/);
 
   const a = await usage();
   assert.equal(a.connected, true);

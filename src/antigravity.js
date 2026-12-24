@@ -4,7 +4,7 @@
 // 주의: Antigravity 약관은 Antigravity가 발급한 OAuth 토큰을 공식 프로그램 밖에서 쓰는 것을 금지해요.
 // 읽기 전용 조회만 하지만, 위반으로 보면 Antigravity 이용이 정지될 수 있어요. (Google 계정 전체는 아님)
 import { tokenStore } from "./tokens.js";
-import { AuthExpiredError, getJson, pkce, putJson, randomToken, readError, request } from "./util.js";
+import { AuthExpiredError, pkce, randomToken, readError, request } from "./util.js";
 import {
   TOKEN_URL, availableModelWindows, modelResetTimes, oauthClient, parsePasted, quotaWindows, sortWindows, summaryWindows, tokensFromResponse,
 } from "./antigravity-protocol.js";
@@ -36,12 +36,11 @@ const HUB_CHECK = 6 * 3600;
 // Gemini 그룹까지 받은 주소·버전 조합을 기억해서, 다음부터는 그것부터 한 번만 물어봐요.
 const ROUTE_KEY = "antigravity:route";
 const METADATA = { ideType: "ANTIGRAVITY", platform: "PLATFORM_UNSPECIFIED", pluginType: "GEMINI" };
-const PENDING_KEY = "antigravity:pending";
 
 export async function startLogin(env) {
   const { verifier, challenge } = await pkce();
   const state = randomToken(24);
-  await putJson(env.KV, PENDING_KEY, { verifier, state }, { expirationTtl: 900 });
+  await tokenStore(env).setPending("antigravity", { verifier, state });
   const client = oauthClient(env);
   const url = new URL(AUTHORIZE_URL);
   url.search = new URLSearchParams({
@@ -60,7 +59,8 @@ export async function startLogin(env) {
 }
 
 export async function finishLogin(env, pasted) {
-  const pending = await getJson(env.KV, PENDING_KEY);
+  const store = tokenStore(env);
+  const pending = await store.getPending("antigravity");
   if (!pending) throw new Error("로그인 시간이 지났어요. 'Google 로그인 열기'부터 다시 해주세요.");
   const { code, state } = parsePasted(pasted);
   if (!code) throw new Error("코드를 붙여넣어 주세요.");
@@ -82,8 +82,8 @@ export async function finishLogin(env, pasted) {
   if (!res.ok) throw new Error(`토큰 교환 실패: ${await readError(res)}`);
   const tokens = tokensFromResponse(await res.json());
   if (!tokens.refresh_token) throw new Error("Google이 갱신용 토큰을 주지 않았어요. 'Google 로그인 열기'부터 다시 해주세요.");
-  await tokenStore(env).put("antigravity", tokens);
-  await env.KV.delete(PENDING_KEY);
+  await store.put("antigravity", tokens);
+  await store.clearPending("antigravity");
 }
 
 export async function disconnect(env) {

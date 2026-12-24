@@ -1,7 +1,7 @@
 // Claude (Pro/Max) 구독 한도 조회.
 // Claude Code CLI가 쓰는 OAuth 로그인과 /api/oauth/usage 엔드포인트를 그대로 사용합니다(비공식).
 import { tokenStore } from "./tokens.js";
-import { AuthExpiredError, getJson, pkce, putJson, randomToken, readError, request, toEpochSeconds } from "./util.js";
+import { AuthExpiredError, pkce, randomToken, readError, request, toEpochSeconds } from "./util.js";
 
 const CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 const AUTHORIZE_URL = "https://claude.com/cai/oauth/authorize";
@@ -9,7 +9,6 @@ const TOKEN_URL = "https://platform.claude.com/v1/oauth/token";
 const REDIRECT_URI = "https://platform.claude.com/oauth/code/callback";
 const USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 const SCOPE = "user:profile";
-const PENDING_KEY = "claude:pending";
 
 const LABELS = {
   five_hour: "5시간",
@@ -22,7 +21,7 @@ const LABELS = {
 export async function startLogin(env) {
   const { verifier, challenge } = await pkce();
   const state = randomToken(24);
-  await putJson(env.KV, PENDING_KEY, { verifier, state }, { expirationTtl: 900 });
+  await tokenStore(env).setPending("claude", { verifier, state });
   const url = new URL(AUTHORIZE_URL);
   url.search = new URLSearchParams({
     code: "true",
@@ -38,7 +37,8 @@ export async function startLogin(env) {
 }
 
 export async function finishLogin(env, pasted) {
-  const pending = await getJson(env.KV, PENDING_KEY);
+  const store = tokenStore(env);
+  const pending = await store.getPending("claude");
   if (!pending) throw new Error("로그인 시간이 지났어요. 'Claude 로그인 열기'부터 다시 해주세요.");
   // 콜백 페이지는 "code#state" 형식으로 보여줍니다.
   const [code, state] = String(pasted || "").trim().split("#");
@@ -58,8 +58,8 @@ export async function finishLogin(env, pasted) {
     }),
   });
   if (!res.ok) throw new Error(`토큰 교환 실패: ${await readError(res)}`);
-  await tokenStore(env).put("claude", tokensFromResponse(await res.json()));
-  await env.KV.delete(PENDING_KEY);
+  await store.put("claude", tokensFromResponse(await res.json()));
+  await store.clearPending("claude");
 }
 
 function tokensFromResponse(data, previous) {
@@ -136,6 +136,7 @@ export async function fetchUsage(env) {
   let res = await call(tokens);
   if (res.status === 401) {
     tokens = await store.fresh("claude", { force: true, failedAccess: tokens.access_token });
+    if (!tokens) return null;
     res = await call(tokens);
   }
   // 401만 로그인 만료로 봐요. 403은 Anthropic 쪽 일시적 거부일 수 있어서 다음 갱신 때 다시 시도해요.

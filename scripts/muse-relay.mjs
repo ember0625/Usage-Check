@@ -196,7 +196,7 @@ function writeCookieCache(box) { try { mkdirSync(CACHE_DIR, { recursive: true })
 
 /**
  * 저장해 둔 새 쿠키 → (로그인 거부면) MUSE_COOKIE 순서로 조회해요.
- * 성공하면 새로 받은 쿠키를 저장해요. 결과: { data, saved }
+ * 성공하면 새로 받은 쿠키를 저장해요. 결과: { data, saved, renewed(Muse가 새 쿠키를 줬는지) }
  */
 export async function fetchWithSavedCookie(secret, { fetchImpl = fetch, cache = readCache(), onCache = () => {}, box = readCookieCache(), save = writeCookieCache, now = Math.floor(Date.now() / 1000) } = {}) {
   const saved = box ? openCookie(secret, box) : null;
@@ -211,7 +211,7 @@ export async function fetchWithSavedCookie(secret, { fetchImpl = fetch, cache = 
       const header = mergeCookies(base, jar);
       // 쿠키가 바뀌었거나, 설정 화면을 열어 확인한 경우에만 새로 저장해요.
       const stored = (header !== base || touch) && save(sealCookie(secret, header, now));
-      return { data, saved: !!stored };
+      return { data, saved: !!stored, renewed: header !== base };
     } catch (err) {
       lastError = err;
       if (!(err instanceof MuseError) || err.code !== "auth") throw err;
@@ -278,6 +278,7 @@ export async function runRelay(env = process.env, { fetchImpl = fetch, log = con
     try {
       const r = await fetchWithSavedCookie(cookie, { fetchImpl, onCache });
       if (r.saved) cacheChanged = true;
+      if (r.renewed) log("Muse가 새 로그인 쿠키를 줘서 다음 실행부터 그것을 써요.");
       payload = { ok: true, data: r.data };
     }
     catch (err) {

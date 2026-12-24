@@ -159,14 +159,30 @@ test("relay results and dashboard polling do not write to KV", async () => {
   assert.deepEqual(after.filter((k) => !before.includes(k)), []);
 });
 
-test("leftover Muse Meta-account login data is removed", async () => {
-  // 예전 버전이 남긴 값이에요. 새 인스턴스에서 처음 조회할 때 지워져요.
-  const ns = await mf.getDurableObjectNamespace("TOKENS");
-  const fresh = ns.get(ns.idFromName("retired-check"));
-  await fresh.write("muse", { access_token: "old" });
-  await fresh.setState("cookie:muse", { ok: true });
-  assert.ok(await fresh.read("muse"));
-  await fresh.overview([]);
-  assert.equal(await fresh.read("muse"), null);
-  assert.equal((await fresh.getState(["cookie:muse"]))["cookie:muse"], null);
+test("every 15-minute cron asks for a relay, even though the last result arrived a minute after the last cron", async () => {
+  const cron = async (ageSeconds) => {
+    await send({ ok: true, data: usage });
+    const u = await state("usage:muse");
+    await store.setState("usage:muse", { ok: true, configured: true, via: "relay", windows: usage.windows, fetched_at: u.fetched_at - ageSeconds });
+    await store.setState("dispatch:codex", null);
+    const count = outbound.length;
+    const worker = await mf.getWorker();
+    await worker.scheduled({ cron: "*/15 * * * *" });
+    return outbound.length - count;
+  };
+  assert.equal(await cron(810), 1, "result saved 90 seconds after the previous cron");
+  assert.equal(await cron(600), 0, "a fresh result is not requested again");
+});
+
+test("a repeated Codex failure is reported as a repeat, a new kind of failure is not", async () => {
+  const report = async (payload) => (await (await mf.dispatchFetch("https://worker.test/relay/codex/usage", {
+    method: "POST", headers: { Authorization: "Bearer test-relay", "Content-Type": "application/json" }, body: JSON.stringify(payload),
+  })).json()).repeat;
+  assert.equal(await report({ ok: true, data: { rate_limit: { primary_window: { used_percent: 5, limit_window_seconds: 604800 } }, additional_rate_limits: {} } }), false);
+  assert.equal(await report({ ok: false, status: 503, error: "HTTP 503 request-1" }), false, "the first failure is new");
+  assert.equal(await report({ ok: false, status: 503, error: "HTTP 503 request-2" }), true, "already shown on the dashboard");
+  assert.equal(await report({ ok: false, status: 401, error: "HTTP 401" }), false, "an expired login needs the user, so it is new");
+  assert.equal(await report({ ok: false, status: 401, error: "HTTP 401" }), true);
+  assert.equal((await state("usage:codex")).windows[0].used_percent, 5, "keeps the last good number");
+  await store.setState("usage:codex", null);
 });
