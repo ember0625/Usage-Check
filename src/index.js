@@ -27,7 +27,9 @@ const SESSION_TTL = 60 * 60 * 24 * 30;
 
 // 갱신 간격(초). 서비스 쪽에 너무 자주 묻지 않도록 정한 값이에요.
 const WIDGET_MAX_AGE = 600; // 위젯이 다시 그려질 때 Claude·Gemini·Grok·Antigravity 값이 이보다 오래됐으면 새로 조회
-const RELAY_MAX_AGE = 900; // Codex·Muse 값이 이보다 오래됐으면 GitHub Actions 중계를 요청
+// Codex·Muse 값이 이보다 오래됐으면 GitHub Actions 중계를 요청해요. 크론 간격(15분)보다 짧아야 해요.
+// 결과는 요청하고 1분쯤 뒤에 저장돼서, 15분으로 두면 다음 크론 때 14분이라 건너뛰고 30분마다 갱신돼요.
+const RELAY_MAX_AGE = 720;
 const RELAY_MIN_GAP = 180; // 중계 요청 사이의 최소 간격
 const LOGIN_TOKEN_KEY = "claudelogin";
 const LOGIN_TOKEN_TTL = 1800;
@@ -55,9 +57,9 @@ const MANIFEST = JSON.stringify({
 });
 
 export default {
-  async fetch(request, env, ctx) {
+  async fetch(request, env) {
     try {
-      return await handle(request, env, ctx);
+      return await handle(request, env);
     } catch (err) {
       return json({ error: err.message || String(err) }, 500);
     }
@@ -68,7 +70,7 @@ export default {
   },
 };
 
-async function handle(request, env, ctx) {
+async function handle(request, env) {
   const url = new URL(request.url);
   const { pathname } = url;
 
@@ -166,7 +168,8 @@ async function handle(request, env, ctx) {
     if (action === "start") return json(await p.startLogin(env));
     if (action === "finish" && PASTE_LOGIN.includes(name)) {
       await p.finishLogin(env, body.code);
-      ctx.waitUntil(refreshOne(env, name));
+      // 첫 조회까지 끝내고 답해요. 화면이 바로 다시 읽을 때 예전 오류가 남아 있지 않게 해요.
+      await refreshOne(env, name);
       return json({ ok: true });
     }
     if (action === "poll" && service(name).login === "device") {
@@ -174,8 +177,7 @@ async function handle(request, env, ctx) {
       if (!r.pending && !r.error) {
         // Grok은 저장소(grokLogin)가 로그인하면서 이미 지웠어요.
         if (name !== "grok") await stateSet(env, `usage:${name}`, null);
-        if (name === "grok") await refreshOne(env, name);
-        else ctx.waitUntil(refreshOne(env, name));
+        await refreshOne(env, name);
       }
       return json(r);
     }
@@ -387,7 +389,7 @@ async function widgetData(env, url) {
   if (!key || !(await safeEqual(given, key))) return json({ error: "unauthorized" }, 401);
 
   // 위젯이 다시 그려질 때 오래된 값이면 새로 조회해요.
-  // 너무 자주 조회하지 않게 Claude·Gemini·Grok·Antigravity는 10분, Codex·Muse는 15분 지난 경우에만 해요.
+  // 너무 자주 조회하지 않게 Claude·Gemini·Grok·Antigravity는 10분, Codex·Muse는 12분 지난 경우에만 해요.
   // 위젯의 새로고침 버튼(force=1)은 이 간격을 무시해요. 중계 요청은 3분 제한이 따로 있어요.
   let relayRefreshing = false;
   let relayDispatch = null;
@@ -463,44 +465,51 @@ async function relay(request, env, pathname) {
       repeat = previous?.ok === false && previous.error === entry.error;
     } else return json({ error: "잘못된 요청" }, 400);
     await stateSet(env, `usage:${id}`, entry);
-    const repo = request.headers.get("X-GitHub-Repository") || "";
-    if (/^[\w.-]+\/[\w.-]+$/.test(repo) && repo !== (await env.KV.get("github:repo"))) await env.KV.put("github:repo", repo);
+    await rememberRepo(request, env);
     return json({ ok: true, repeat });
   }
 
   if (pathname === "/relay/codex/token" && request.method === "GET") {
-    // 중계 워크플로가 자기 레포 이름을 알려줘요. 새로고침 때 이 레포의 워크플로를 실행해요.
-    // (레포를 복사해 쓰는 사람마다 레포 이름이 달라서, 코드에 박아두지 않고 이렇게 알아내요.)
-    const repo = request.headers.get("X-GitHub-Repository") || "";
-    if (/^[\w.-]+\/[\w.-]+$/.test(repo) && repo !== (await env.KV.get("github:repo"))) {
-      await env.KV.put("github:repo", repo);
-    }
+    await rememberRepo(request, env);
     const force = new URL(request.url).searchParams.get("force") === "1";
     try {
       const t = force ? await codex.forceRefresh(env) : await codex.getAccessToken(env);
       return json(t ? { connected: true, ...t } : { connected: false });
     } catch (err) {
-      await saveRelayError(env, err.message, err instanceof AuthExpiredError);
-      return json({ error: err.message }, 502);
+      const repeat = await saveRelayError(env, err.message, err instanceof AuthExpiredError);
+      return json({ error: err.message, repeat }, 502);
     }
   }
 
   if (pathname === "/relay/codex/usage" && request.method === "POST") {
     const body = await request.json().catch(() => null);
     if (!body) return json({ error: "잘못된 요청" }, 400);
+    let repeat = false;
     if (body.ok) {
       await stateSet(env, "usage:codex", { ok: true, via: "relay", fetched_at: now(), ...codex.normalize(body.data) });
     } else {
-      await saveRelayError(env, String(body.error || "알 수 없는 오류"), body.status === 401);
+      repeat = await saveRelayError(env, String(body.error || "알 수 없는 오류"), body.status === 401);
     }
-    return json({ ok: true });
+    return json({ ok: true, repeat });
   }
 
   return json({ error: "not found" }, 404);
 }
 
+// 중계 워크플로가 자기 레포 이름을 알려줘요. 새로고침 때 이 레포의 워크플로를 실행해요.
+// (레포를 복사해 쓰는 사람마다 레포 이름이 달라서, 코드에 박아두지 않고 이렇게 알아내요.)
+async function rememberRepo(request, env) {
+  const repo = request.headers.get("X-GitHub-Repository") || "";
+  if (/^[\w.-]+\/[\w.-]+$/.test(repo) && repo !== (await env.KV.get("github:repo"))) await env.KV.put("github:repo", repo);
+}
+
+/**
+ * Codex 조회 실패를 저장해요. 마지막 성공값은 보존해요.
+ * 이미 같은 종류의 실패가 표시돼 있으면 true: 중계 작업이 실행을 실패로 끝내지 않아요. (실패 메일은 처음 한 번만)
+ */
 async function saveRelayError(env, message, needsReconnect) {
   const prev = await stateGet(env, "usage:codex");
+  const repeat = prev?.ok === false && !!prev.needs_reconnect === needsReconnect;
   await stateSet(env, "usage:codex", {
     ...(prev || {}),
     ok: false,
@@ -509,6 +518,7 @@ async function saveRelayError(env, message, needsReconnect) {
     needs_reconnect: needsReconnect,
     error_at: now(),
   });
+  return repeat;
 }
 
 // ---- 인증 ----

@@ -31,7 +31,7 @@ jobs:
           WORKER_URL: ${{ secrets.WORKER_URL }}
           RELAY_SECRET: ${{ secrets.RELAY_SECRET }}
       # Muse 설정 화면의 서버 액션 ID는 배포마다 바뀔 수 있어요. 찾은 ID를 캐시에 두고 다시 써요.
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v5
         if: ${{ !cancelled() }}
         with:
           path: .muse-cache
@@ -46,7 +46,7 @@ jobs:
           RELAY_SECRET: ${{ secrets.RELAY_SECRET }}
           MUSE_COOKIE: ${{ secrets.MUSE_COOKIE }}
           MUSE_CHECK_ONLY: ${{ github.ref_name != github.event.repository.default_branch }}
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v5
         if: ${{ !cancelled() && steps.muse.outputs.cache_changed == 'true' }}
         with:
           path: .muse-cache

@@ -19,13 +19,14 @@ import { TOKEN_SERVICES } from "./services.js";
 // 토큰을 저장하는 서비스(services.js의 TOKEN_SERVICES)마다 토큰 갱신 방법이 있어야 해요. (테스트가 확인해요)
 export const REFRESHERS = { claude: refreshClaude, codex: refreshCodex, gemini: refreshGemini, grok: refreshGrok, antigravity: refreshAntigravity };
 const LEGACY_KV_KEYS = { claude: "claude:tokens", codex: "codex:tokens" };
-const RETIRED_KEYS = ["muse", "muse:device", "state:cookie:muse"];
 // 만료 10분 전부터 미리 갱신해요.
 const REFRESH_MARGIN = 600;
 const MAX_LOG = 30;
 // 비밀번호 시도: IP마다 15분에 10번까지
 const LOGIN_LIMIT = 10;
 const LOGIN_WINDOW = 900;
+// 로그인 페이지를 연 뒤 이 시간(초) 안에 끝내야 해요.
+const PENDING_TTL = 900;
 
 export class TokenStore extends DurableObject {
   constructor(ctx, env) {
@@ -48,7 +49,13 @@ export class TokenStore extends DurableObject {
     return tokens;
   }
 
+  /** 새 로그인·연결 해제. 진행 중인 토큰 갱신이 끝난 뒤에 저장해서, 갱신 결과가 새 값을 덮어쓰지 않게 해요. */
   async write(name, tokens) {
+    while (this.queue[name]) await this.queue[name];
+    await this.save(name, tokens);
+  }
+
+  async save(name, tokens) {
     await this.ctx.storage.put(name, tokens);
     await this.note(name, tokens ? "새로 로그인함" : "연결 해제함");
   }
@@ -115,7 +122,7 @@ export class TokenStore extends DurableObject {
     const key = "grok:device";
     if (action === "disconnect") {
       await this.ctx.storage.delete(key);
-      await this.write("grok", null);
+      await this.save("grok", null);
       await this.setState("usage:grok", null);
       return { ok: true };
     }
@@ -133,7 +140,7 @@ export class TokenStore extends DurableObject {
     if (pending.next_poll <= now) await this.ctx.storage.put(key, { ...pending, next_poll: now + pending.interval });
     const result = await pollDevice(pending);
     if (result.tokens) {
-      await this.write("grok", result.tokens);
+      await this.save("grok", result.tokens);
       await this.setState("usage:grok", null);
       await this.ctx.storage.delete(key);
       return { ok: true };
@@ -202,11 +209,6 @@ export class TokenStore extends DurableObject {
 
   /** 연결 여부(토큰이 있는지)와 저장된 값을 한 번에 돌려줘요. 대시보드·위젯이 여러 번 묻지 않게 해요. */
   async overview(keys) {
-    // 잠깐 있었던 Muse Meta 계정 연결의 로그인 토큰·대기 코드·쿠키 중계 값을 지워요. (인스턴스마다 한 번)
-    if (!this.retiredCleared) {
-      await this.ctx.storage.delete(RETIRED_KEYS);
-      this.retiredCleared = true;
-    }
     const connected = {};
     for (const name of TOKEN_SERVICES) connected[name] = !!(await this.read(name));
     return { connected, state: await this.getState(keys) };
@@ -225,6 +227,14 @@ export function tokenStore(env) {
     getOne: async (key) => (await stub.getState([key]))[key],
     overview: (keys) => stub.overview(keys),
     setState: (key, value) => stub.setState(key, value),
+    // 진행 중인 로그인 요청(PKCE 값·기기 코드). KV는 늦게 반영될 수 있어서 여기에 둬요.
+    setPending: (name, value) => stub.setState(`${name}:pending`, { ...value, exp: Math.floor(Date.now() / 1000) + PENDING_TTL }),
+    async getPending(name) {
+      const key = `${name}:pending`;
+      const saved = (await stub.getState([key]))[key];
+      return saved?.exp > Date.now() / 1000 ? saved : null;
+    },
+    clearPending: (name) => stub.setState(`${name}:pending`, null),
     grokLogin: (action) => stub.grokLogin(action),
     loginAttempt: (ip) => stub.loginAttempt(ip),
     loginSucceeded: (ip) => stub.loginSucceeded(ip),

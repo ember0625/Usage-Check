@@ -77,6 +77,29 @@ test("Codex retries once with a refreshed token after a 401", async () => {
   await store.setState("usage:codex", null);
 });
 
+test("a refresh still in flight does not bring back a disconnected login or overwrite a new one", async () => {
+  let arrived, answer;
+  const refreshing = () => {
+    const started = new Promise((r) => (arrived = r));
+    handler = () => new Promise((r) => { answer = () => r(Response.json({ access_token: "from-old", refresh_token: "r-old2", expires_in: 3600 })); arrived(); });
+    return started;
+  };
+  const old = { access_token: "old", refresh_token: "r-old", expires_at: nowSec() - 10 };
+  for (const next of [null, { access_token: "new", refresh_token: "r-new", expires_at: nowSec() + 7200 }]) {
+    await store.write("claude", old);
+    const started = refreshing();
+    const refresh = store.fresh("claude");
+    await started;
+    // 저장 요청이 먼저 도착한 뒤에 갱신 응답이 와요.
+    const write = store.write("claude", next);
+    await new Promise((r) => setTimeout(r, 100));
+    answer();
+    await Promise.all([refresh, write]);
+    assert.equal((await store.read("claude"))?.access_token, next?.access_token);
+  }
+  await store.write("claude", null);
+});
+
 test("the widget does not refresh Claude when Claude is not connected", async () => {
   await store.write("claude", null);
   // 연결이 끊긴 뒤 남은 값이 위젯 새로고침마다 덮어써지지 않아야 해요. (쓰기 낭비)
@@ -120,7 +143,7 @@ test("HTML pages send a Content-Security-Policy", async () => {
   }
 });
 
-test("the Codex relay reports an unreadable 200 response instead of crashing", async () => {
+test("the Codex relay reports an unreadable 200 response and fails the run only the first time", async () => {
   const reports = [];
   const server = createServer((req, res) => {
     let body = "";
@@ -128,7 +151,7 @@ test("the Codex relay reports an unreadable 200 response instead of crashing", a
     req.on("end", () => {
       res.setHeader("Content-Type", "application/json");
       if (req.url.startsWith("/relay/codex/token")) return res.end(JSON.stringify({ connected: true, access_token: "t" }));
-      if (req.url === "/relay/codex/usage") { reports.push(JSON.parse(body)); return res.end("{}"); }
+      if (req.url === "/relay/codex/usage") { reports.push(JSON.parse(body)); return res.end(JSON.stringify({ ok: true, repeat: reports.length > 1 })); }
       res.statusCode = 404; res.end("{}");
     });
   }).listen(0);
@@ -136,16 +159,18 @@ test("the Codex relay reports an unreadable 200 response instead of crashing", a
   const preload = "data:text/javascript," + encodeURIComponent(`const real = globalThis.fetch;
 globalThis.fetch = (url, init) => String(url).startsWith("https://chatgpt.com/") ? Promise.resolve(new Response("<html>blocked</html>", { status: 200 })) : real(url, init);`);
   try {
-    const code = await new Promise((resolve) => {
+    const run = () => new Promise((resolve) => {
       const child = spawn(process.execPath, ["--import", preload, "scripts/codex-relay.mjs"], {
         env: { ...process.env, WORKER_URL: `http://127.0.0.1:${server.address().port}`, RELAY_SECRET: "s", GITHUB_REPOSITORY: "" }, stdio: "ignore",
       });
       child.on("exit", resolve);
     });
-    assert.equal(code, 1);
+    assert.equal(await run(), 1);
     assert.equal(reports.length, 1);
     assert.equal(reports[0].ok, false);
     assert.match(reports[0].error, /응답을 읽을 수 없어요/);
+    assert.equal(await run(), 0, "an error already on the dashboard does not send another failure mail");
+    assert.equal(reports.length, 2);
   } finally {
     server.close();
   }

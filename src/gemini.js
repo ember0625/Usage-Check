@@ -14,16 +14,13 @@ const AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/auth";
 // 그 화면의 주소에 코드가 들어 있어서 주소를 복사해 붙여넣으면 돼요.
 const REDIRECT_URI = "http://localhost:8085";
 const USAGE_URL = "https://robinfrontend-pa.googleapis.com/$rpc/assistant.mobile.robin.RobinService/GetUsageInfo";
-// 로그인 중인 요청(PKCE 값). KV는 지역마다 늦게 반영될 수 있어서 저장소(Durable Object)에 둬요.
-const PENDING_KEY = "gemini:pending";
-const PENDING_TTL = 900;
 const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
 
 export async function startLogin(env) {
   const client = oauthClient(env);
   const { verifier, challenge } = await pkce();
   const state = randomToken(24);
-  await tokenStore(env).setState(PENDING_KEY, { verifier, state, exp: Math.floor(Date.now() / 1000) + PENDING_TTL });
+  await tokenStore(env).setPending("gemini", { verifier, state });
   const url = new URL(AUTHORIZE_URL);
   url.search = new URLSearchParams({
     client_id: client.id,
@@ -42,8 +39,7 @@ export async function startLogin(env) {
 
 export async function finishLogin(env, pasted) {
   const store = tokenStore(env);
-  const saved = await store.getOne(PENDING_KEY);
-  const pending = saved && saved.exp > Date.now() / 1000 ? saved : null;
+  const pending = await store.getPending("gemini");
   if (!pending) throw new Error("로그인 시간이 지났어요. 'Google 로그인 열기'부터 다시 해주세요.");
   const { code, state, error } = parsePasted(pasted);
   if (error) throw new Error(`Google 로그인이 취소됐어요 (${error.slice(0, 40)}). 'Google 로그인 열기'부터 다시 해주세요.`);
@@ -74,7 +70,7 @@ export async function finishLogin(env, pasted) {
   if (!data.refresh_token) throw new Error("Google이 갱신용 토큰을 주지 않았어요. 'Google 로그인 열기'부터 다시 해주세요.");
   // 로그인 때 받은 토큰에는 갱신 권한만 있어서, 처음 조회할 때 사용량 조회 권한으로 바로 갱신하게 만료 상태로 저장해요.
   await store.put("gemini", { access_token: data.access_token, refresh_token: data.refresh_token, expires_at: 0, scope_level: 0 });
-  await store.setState(PENDING_KEY, null);
+  await store.clearPending("gemini");
 }
 
 function hintFor(error) {

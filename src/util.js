@@ -23,15 +23,6 @@ export function decodeJwt(token) {
   }
 }
 
-export async function getJson(kv, key) {
-  const v = await kv.get(key);
-  return v ? JSON.parse(v) : null;
-}
-
-export function putJson(kv, key, value, opts) {
-  return kv.put(key, JSON.stringify(value), opts);
-}
-
 /** Converts seconds, milliseconds or ISO strings to epoch seconds. */
 export function toEpochSeconds(v) {
   if (v == null || v === "") return null;

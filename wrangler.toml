@@ -2,12 +2,12 @@ name = "usage-check"
 main = "src/index.js"
 compatibility_date = "2026-09-01"
 
-# KV에 로그인 토큰과 마지막 사용량을 저장합니다.
+# KV에는 로그인 세션과 위젯 키처럼 거의 안 바뀌는 값만 둡니다. (토큰·사용량은 아래 TOKENS)
 # id를 비워두면 첫 배포 때 Cloudflare가 자동으로 만들어 연결합니다.
 [[kv_namespaces]]
 binding = "KV"
 
-# 로그인 토큰 저장소. 갱신을 한 번에 하나씩 처리해서 로그인이 풀리지 않게 해요.
+# 로그인 토큰·사용량 저장소. 갱신을 한 번에 하나씩 처리해서 로그인이 풀리지 않게 해요.
 [[durable_objects.bindings]]
 name = "TOKENS"
 class_name = "TokenStore"
@@ -20,5 +20,6 @@ new_sqlite_classes = ["TokenStore"]
 [triggers]
 crons = ["*/15 * * * *"]
 
-# 비밀값(DASHBOARD_PASSWORD, RELAY_SECRET, 선택: GITHUB_TOKEN)은 Cloudflare Secret으로 등록해요.
-# 목록은 .dev.vars.example에 있어요. README의 설치 방법을 참고하세요.
+# 비밀값은 Cloudflare Secret으로 등록해요. README의 설치 방법을 참고하세요.
+# 필수: DASHBOARD_PASSWORD, RELAY_SECRET (.dev.vars.example)
+# 선택: GITHUB_TOKEN, GEMINI_CLIENT_ID·GEMINI_CLIENT_SECRET, ANTIGRAVITY_CLIENT_ID·ANTIGRAVITY_CLIENT_SECRET

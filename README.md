@@ -128,7 +128,7 @@ Codex 사용량은 chatgpt.com이 Cloudflare에서 오는 요청을 막아서, *
 
 `GITHUB_TOKEN`을 넣지 않으면 Codex·Muse는 15분마다 자동으로만 갱신돼요.
 토큰을 넣으면 새로고침을 누를 때 GitHub Actions를 바로 실행해요. 보통 1~2분 뒤 반영돼요.
-GitHub의 예약 실행이 밀려서 값이 15분 넘게 오래되면, Cloudflare·사이트·위젯이 알아서 실행을 요청하기도 해요. 요청은 3분에 한 번까지만 해요.
+GitHub의 예약 실행이 밀려서 값이 12분 넘게 오래되면, Cloudflare·사이트·위젯이 알아서 실행을 요청하기도 해요. 요청은 3분에 한 번까지만 해요.
 
 1. GitHub 오른쪽 위 프로필 → **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**
    - Repository access: **Only select repositories** → **내 레포**
