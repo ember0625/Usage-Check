@@ -204,6 +204,7 @@ src/gemini.js, src/gemini-protocol.js   Gemini 앱 로그인(Google OAuth, 주�
 src/muse.js     Muse 앱 사용량 정규화·중계 입력 검증
 scripts/muse-relay.mjs   Muse 앱 조회 중계 (쿠키는 GitHub Secret)
 src/page.js     대시보드 화면
+src/site-icon.js   사이트 아이콘 (브라우저 탭 SVG, 홈 화면 PNG)
 src/widget.js   iOS 위젯(Scriptable) 스크립트
 scripts/codex-relay.mjs, .github/workflows/codex-usage.yml   Codex 조회 중계 (GitHub Actions)
 ```

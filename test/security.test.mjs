@@ -143,6 +143,20 @@ test("HTML pages send a Content-Security-Policy", async () => {
   }
 });
 
+test("the home screen icons are real PNG files and load without logging in", async () => {
+  const { icons } = await (await mf.dispatchFetch("https://worker.test/manifest.webmanifest")).json();
+  const page = await (await mf.dispatchFetch("https://worker.test/")).text();
+  const touch = page.match(/<link rel="apple-touch-icon" href="([^"]+)">/)[1];
+  assert.ok(icons.some((i) => i.src === touch));
+  for (const { src, sizes } of icons) {
+    const res = await mf.dispatchFetch("https://worker.test" + src);
+    assert.equal(res.headers.get("Content-Type"), "image/png");
+    const bytes = Buffer.from(await res.arrayBuffer());
+    assert.equal(bytes.subarray(1, 4).toString(), "PNG");
+    assert.equal(`${bytes.readUInt32BE(16)}x${bytes.readUInt32BE(20)}`, sizes);
+  }
+});
+
 test("the Codex relay reports an unreadable 200 response and fails the run only the first time", async () => {
   const reports = [];
   const server = createServer((req, res) => {

@@ -4,7 +4,8 @@ import * as grok from "./grok.js";
 import * as antigravity from "./antigravity.js";
 import * as gemini from "./gemini.js";
 import { validateUsage as validateMuseUsage, ERROR_MESSAGES as MUSE_ERRORS } from "./muse.js";
-import { ICON_SVG, renderPage } from "./page.js";
+import { renderPage } from "./page.js";
+import { ICON_PNGS } from "./site-icon.js";
 import { widgetScript } from "./widget.js";
 import { tokenStore } from "./tokens.js";
 import { RELAY_SERVICES, SECRET_SERVICES, SERVICE_IDS, TOKEN_SERVICES, idsWithLogin, service } from "./services.js";
@@ -48,11 +49,8 @@ const MANIFEST = JSON.stringify({
   background_color: "#000000",
   theme_color: "#000000",
   icons: [
-    {
-      src: "data:image/svg+xml," + encodeURIComponent(ICON_SVG),
-      sizes: "any",
-      type: "image/svg+xml",
-    },
+    { src: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" },
+    { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
   ],
 });
 
@@ -84,6 +82,7 @@ async function handle(request, env) {
 
   // 로그인 쿠키가 필요 없는 경로는 세션 확인(KV 읽기) 전에 처리해요.
   if (pathname === "/manifest.webmanifest") return manifest();
+  if (Object.hasOwn(ICON_PNGS, pathname)) return icon(ICON_PNGS[pathname]);
   if (pathname.startsWith("/relay/")) return relay(request, env, pathname);
   if (pathname === "/api/widget" && request.method === "GET") return widgetData(env, url);
 
@@ -622,6 +621,10 @@ function html(body) {
       "Content-Security-Policy": CSP,
     },
   });
+}
+
+function icon(bytes) {
+  return new Response(bytes, { headers: { "Content-Type": "image/png", "Cache-Control": "public, max-age=86400" } });
 }
 
 function manifest() {
