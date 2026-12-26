@@ -1,8 +1,6 @@
 import { BRAND_LOGOS } from "./brand-logos.js";
 import { SERVICES as SERVICE_LIST } from "./services.js";
-
-export const ICON_SVG =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#111113"/><rect x="14" y="34" width="9" height="18" rx="3" fill="#D97757"/><rect x="28" y="22" width="9" height="30" rx="3" fill="#2DC8A8"/><rect x="42" y="12" width="9" height="40" rx="3" fill="#8B8E96"/></svg>';
+import { ICON_SVG } from "./site-icon.js";
 
 // Apple HIG를 따른 다크 화면이에요. 내용은 불투명한 묶음 목록(#000 → #1c1c1e), 떠 있는 버튼만 유리 느낌을 줘요.
 // 크기는 rem이라 글자를 키우면 '5시간 | 주간' 두 칸이 알아서 위아래로 바뀌어요.
@@ -876,7 +874,7 @@ function shell(body, script = "") {
 <title>AI 사용량</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="data:image/svg+xml,${encodeURIComponent(ICON_SVG)}">
-<link rel="apple-touch-icon" href="data:image/svg+xml,${encodeURIComponent(ICON_SVG)}">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>${STYLE}</style>
 </head>
 <body><main${script === SCRIPT ? "" : ' class="plain-page"'}>${body}</main>${script ? `<script>${script}</script>` : ""}</body>
